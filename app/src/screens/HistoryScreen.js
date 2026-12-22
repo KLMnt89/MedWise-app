@@ -7,7 +7,7 @@ import Icon from '../components/Icon';
 import { GhostButton } from '../components/Buttons';
 import { CATEGORY_ICON } from '../constants/icons';
 import { colors, fonts, spacing, type } from '../theme';
-import { getDashboard, listBloodScans, listMedicines, listWaterChecks } from '../api/client';
+import { flaggedCount, getDashboard, listBloodScans, listMedicines, listWaterChecks } from '../api/client';
 
 function formatDate(value) {
   if (!value) return '';
@@ -77,7 +77,7 @@ export default function HistoryScreen({ onOpenChat }) {
         label: 'Blood',
         tone: 'blood',
         summary: latestBlood
-          ? `${latestBlood.flaggedValues?.length ?? 0} value(s) flagged. ${latestBlood.summary || ''}`.trim()
+          ? `${flaggedCount(latestBlood)} value(s) flagged. ${latestBlood.summary || ''}`.trim()
           : 'No blood reports scanned yet.',
       },
       {
@@ -191,7 +191,7 @@ export default function HistoryScreen({ onOpenChat }) {
               key={scan.id}
               title={scan.summary || 'Blood report'}
               subtitle={formatDate(scan.createdAt)}
-              right={<Badge label={`${scan.flaggedValues?.length ?? 0} flagged`} tone={scan.flaggedValues?.length ? 'danger' : 'success'} />}
+              right={<Badge label={`${flaggedCount(scan)} flagged`} tone={flaggedCount(scan) ? 'danger' : 'success'} />}
             />
           ))
         )}

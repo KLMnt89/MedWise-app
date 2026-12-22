@@ -27,6 +27,31 @@ class FallbackRulesTest {
     }
 
     @Test
+    void missingOrPartialNameIsNotGuessed() {
+        assertEquals("Unknown medicine", rules.medicine("").name());
+        assertTrue(rules.medicine("a").purpose().startsWith("Not in the local table"));
+    }
+
+    @Test
+    void underscoredMarkersFindTheirRange() {
+        FallbackRules.BloodFallback result = rules.blood(Map.of("vitamin_d", 18.0));
+        assertEquals("low", result.flaggedValues().getFirst().status());
+    }
+
+    @Test
+    void hba1cIsNotReadAsHemoglobin() {
+        assertTrue(rules.blood(Map.of("hemoglobin_a1c", 5.4)).flaggedValues().isEmpty());
+    }
+
+    @Test
+    void unknownMarkerIsNotReportedAsOutsideOrNormal() {
+        FallbackRules.BloodFallback result = rules.blood(Map.of("ferritin", 30.0));
+        assertEquals("unknown", result.flaggedValues().getFirst().status());
+        assertTrue(result.summary().contains("No values were outside"));
+        assertTrue(result.recommendations().getFirst().contains("no local reference range"));
+    }
+
+    @Test
     void highGlucoseIsFlagged() {
         FallbackRules.BloodFallback result = rules.blood(Map.of("glucose", 8.1));
         assertFalse(result.flaggedValues().isEmpty());

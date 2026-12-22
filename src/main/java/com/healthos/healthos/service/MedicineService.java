@@ -20,6 +20,7 @@ public class MedicineService {
 
     private final MedicineRepository medicineRepository;
     private final ExaService exaService;
+    private final GeminiService geminiService;
     private final FallbackRules fallbackRules;
     private final CurrentUserService currentUserService;
     private final HealthosProperties properties;
@@ -27,12 +28,14 @@ public class MedicineService {
     public MedicineService(
             MedicineRepository medicineRepository,
             ExaService exaService,
+            GeminiService geminiService,
             FallbackRules fallbackRules,
             CurrentUserService currentUserService,
             HealthosProperties properties
     ) {
         this.medicineRepository = medicineRepository;
         this.exaService = exaService;
+        this.geminiService = geminiService;
         this.fallbackRules = fallbackRules;
         this.currentUserService = currentUserService;
         this.properties = properties;
@@ -50,9 +53,20 @@ public class MedicineService {
                 dose and frequency must be general (pack/pharmacist/prescriber) — never invent a personal dose.
                 """.formatted(name == null ? "" : name);
 
+        boolean hasName = name != null && !name.isBlank();
         Optional<JsonNode> ai = Optional.empty();
-        if (name != null && !name.isBlank()) {
+        String source = "EXA";
+        if (bytes != null) {
+            ai = geminiService.generateJson(prompt, bytes, ImagePayload.mimeType(image));
+            source = "GEMINI";
+        }
+        if (ai.isEmpty() && hasName) {
             ai = exaService.generateJson(prompt);
+            source = "EXA";
+        }
+        if (!hasName && (ai.isEmpty() || ai.get().path("name").asText("").isBlank())) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "Could not read the medicine in this photo. Type its name instead.");
         }
         Medicine entity = new Medicine();
         entity.setUserId(currentUserService.id());
@@ -66,7 +80,7 @@ public class MedicineService {
             entity.setFrequency(text(node, "frequency", "As labelled"));
             entity.setWaterIntakeNote(text(node, "waterIntakeNote", "Take with water unless a clinician advised otherwise."));
             entity.setExplanation(text(node, "explanation", "General information only."));
-            entity.setSource("EXA");
+            entity.setSource(source);
         } else {
             FallbackRules.MedicineFallback fallback = fallbackRules.medicine(name);
             entity.setName(fallback.name());

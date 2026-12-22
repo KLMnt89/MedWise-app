@@ -73,6 +73,38 @@ class ApiIntegrationTests {
     }
 
     @Test
+    void unreadablePhotosAskForTypingInsteadOfGuessing() throws Exception {
+        when(geminiService.generateJson(anyString(), any(), any())).thenReturn(Optional.empty());
+        for (String path : new String[] {"/api/medicine/scan", "/api/blood/scan"}) {
+            mockMvc.perform(multipart(path).file(photo()))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("instead")));
+        }
+    }
+
+    @Test
+    void photosAreReadByVisionAi() throws Exception {
+        when(geminiService.generateJson(anyString(), any(), any())).thenReturn(Optional.of(objectMapper.readTree(
+                "{\"name\":\"Loratadine\",\"purpose\":\"Allergy symptoms\"}")));
+        mockMvc.perform(multipart("/api/medicine/scan").file(photo()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Loratadine"))
+                .andExpect(jsonPath("$.source").value("GEMINI"));
+
+        when(geminiService.generateJson(anyString(), any(), any())).thenReturn(Optional.of(objectMapper.readTree(
+                "{\"summary\":\"One value is high.\",\"flaggedValues\":[{\"name\":\"glucose\",\"value\":\"7.2\",\"status\":\"high\",\"note\":\"\"}],\"recommendations\":[]}")));
+        mockMvc.perform(multipart("/api/blood/scan").file(photo()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.flaggedValues[0].status").value("high"))
+                .andExpect(jsonPath("$.source").value("GEMINI"));
+    }
+
+    private static org.springframework.mock.web.MockMultipartFile photo() {
+        return new org.springframework.mock.web.MockMultipartFile(
+                "image", "photo.jpg", "image/jpeg", new byte[] {1, 2, 3});
+    }
+
+    @Test
     void medicineListAndTakenWork() throws Exception {
         when(exaService.generateJson(anyString())).thenReturn(Optional.empty());
 

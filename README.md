@@ -121,34 +121,17 @@ Gemini (OCR + analysis) ── if it fails ──▶ local rule-based fallback
 # 📂 Project Structure
 
 ```text
-healthos/
-│
-├── backend/                      Spring Boot
-│   ├── src/main/java/com/healthos/
-│   │   ├── HealthosApplication.java
-│   │   ├── config/                GeminiConfig
-│   │   ├── controller/             Medicine, Blood, Water, Chat, Dashboard
-│   │   ├── service/                Medicine, Blood, Water, Chat, Gemini, Dashboard
-│   │   ├── repository/             User, Medicine, BloodReport, WaterCheck, ChatMessage
-│   │   ├── entity/                 User, Medicine, BloodReport, WaterCheck, ChatMessage
-│   │   └── dto/
-│   ├── src/main/resources/application.properties
-│   ├── data/                       H2 database file lives here
-│   ├── pom.xml
-│   └── .env.example
-│
-├── app/                           Expo / React Native (iPhone + web)
+MedWise-app/
+├── src/main/java/com/healthos/healthos/   Spring Boot API
+│   ├── config/  controller/  dto/  entity/  repository/  service/
+├── src/main/resources/                    application.properties, Flyway migrations
+├── src/test/                              unit and API tests
+├── app/                                   Expo / React Native (iPhone + web)
 │   ├── App.js, app.json, package.json
-│   └── src/
-│       ├── screens/                Home, ScanMedicine, ScanBlood, CheckWater, Chat, Dashboard
-│       ├── navigation/             AppNavigator.js
-│       ├── api/                    client.js
-│       └── components/
-│
-├── .gitignore
-├── start.sh                      starts backend + app together
-├── stop.sh                       stops everything cleanly
-└── README.md
+│   └── src/  api/  components/  hooks/  navigation/  screens/  theme/
+├── pom.xml, mvnw                          backend build
+├── start.sh, stop.sh                      run and stop backend + app together
+└── render.yaml, netlify.toml              deployment
 ```
 
 ---
@@ -238,7 +221,7 @@ Returns the health score and today's medicine/blood/water summary shown on the h
 
 # 🤖 AI Integration
 
-Exa (`ExaService`) does OCR-adjacent lookup and the plain-language job via `/answer`. Photos are not read by Exa — name or lab values must be typed; image-only scans use local rules. If Exa fails, the same local fallback as before.
+Exa (`ExaService`) does OCR-adjacent lookup and the plain-language job via `/answer`. Photos are read by Gemini (`GeminiService`), which needs `GEMINI_API_KEY`. If a medicine or blood photo cannot be read, the app says so and asks for the name or values; it never guesses from a photo. Typed entries fall back to the local rules when Exa fails.
 
 ```text
 ExaService.answer / generateJson
@@ -313,12 +296,11 @@ SERVER_PORT=8080
 ./stop.sh    # stops both, including any child processes (e.g. Metro)
 ```
 
-`start.sh` requires `backend/.env` to already exist (copy it from `backend/.env.example` and fill in `GEMINI_API_KEY` once). Logs go to `logs/backend.log` and `logs/app.log`; `tail -f` either to watch it live. Run `./stop.sh` any time to shut everything down cleanly — it also catches anything left running even if `start.sh` wasn't used to start it.
+`start.sh` needs a `.env` file: copy `.env.example` to `.env`. The keys may stay blank: without them, typed entries use the local rules and photos cannot be read. Logs go to `logs/backend.log` and `logs/app.log`; `tail -f` either to watch it live. Run `./stop.sh` any time to shut everything down cleanly — it also catches anything left running even if `start.sh` wasn't used to start it.
 
 ## Backend only
 
 ```bash
-cd backend
 ./mvnw spring-boot:run
 ```
 
@@ -334,7 +316,7 @@ npx expo start
 
 Scan the QR code with **Expo Go** on your iPhone for the native app, or press `w` for the web build in a browser.
 
-Important: on the iPhone, `localhost` refers to the iPhone itself, not your computer. When connecting to a locally running backend, the app needs your computer's local network IP (e.g. `http://YOUR_COMPUTER_IP:8080`), configurable in `app/src/api/client.js` rather than hardcoded. For the deployed version, this becomes the Render backend URL.
+Important: on the iPhone, `localhost` refers to the iPhone itself, not your computer. When connecting to a locally running backend, the app needs your computer's local network IP (e.g. `http://YOUR_COMPUTER_IP:8080`), set as `EXPO_PUBLIC_API_URL` in `app/.env`. Without it, `expo start` uses `http://localhost:8080`, and exported builds use the Render backend URL.
 
 ---
 
@@ -436,24 +418,9 @@ Apple Developer account → signed build → submission
 
 ## ⚠️ Status
 
-**🚧 Planning complete — moving to implementation next.**
+Working locally: medicine, blood and water checks, dashboard, history and chat, with local rules when no AI key is set.
 
-```text
-☑ Repository / project structure scaffolded
-☑ Architecture and stack decisions confirmed
-☑ .env confirmed
-☑ start.sh / stop.sh scripts in place
-☐ Spring Boot backend (entities, repositories, controllers)
-☐ H2 wired up (file-based)
-☐ Gemini integration (medicine, blood, water)
-☐ Local fallback logic for each feature
-☐ AI Health Assistant chat + 6-month context
-☐ Dashboard endpoint
-☑ Expo starting page (health ping); remaining screens owned by frontend teammate
-☐ Expo/React Native feature screens (medicine, blood, water, chat, dashboard)
-☑ Render + Netlify config in repo (`render.yaml`, `netlify.toml`); connect GitHub in each dashboard to go live
-☐ Apple Developer account / App Store build (deferred)
-```
+Hosting needs a running Render service; the web build cannot load data while that service is suspended.
 
 ---
 

@@ -16,7 +16,7 @@ export function useAsync() {
       return await task();
     } catch (err) {
       setError(err?.message || 'Something went wrong.');
-      throw err;
+      return undefined;
     } finally {
       setLoading(false);
     }

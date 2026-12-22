@@ -8,7 +8,7 @@ import Badge from '../components/Badge';
 import Logo from '../components/Logo';
 import Icon from '../components/Icon';
 import { CATEGORY_ICON } from '../constants/icons';
-import { getDashboard } from '../api/client';
+import { flaggedCount, getDashboard } from '../api/client';
 import { colors, gradients, radii, spacing, type } from '../theme';
 
 function greeting() {
@@ -103,7 +103,7 @@ export default function HomeScreen({ onOpenScan, onOpenChat }) {
         </Card>
         <Card style={styles.todayCard}>
           <Icon family={CATEGORY_ICON.blood.family} name={CATEGORY_ICON.blood.name} size={18} color={colors.bloodDark} />
-          <Text style={styles.todayValue}>{latestBlood?.flaggedValues?.length ?? 0}</Text>
+          <Text style={styles.todayValue}>{flaggedCount(latestBlood)}</Text>
           <Text style={styles.todayLabel}>Blood values flagged</Text>
         </Card>
       </View>
