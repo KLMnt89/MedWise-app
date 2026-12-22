@@ -77,7 +77,7 @@ public class FallbackRules {
     public MedicineFallback medicine(String name) {
         String key = normalize(name);
         for (Map.Entry<String, MedicineFallback> entry : KNOWN_MEDICINES.entrySet()) {
-            if (key.contains(entry.getKey()) || entry.getKey().contains(key)) {
+            if (key.contains(entry.getKey())) {
                 MedicineFallback known = entry.getValue();
                 return new MedicineFallback(
                         name == null || name.isBlank() ? known.name() : name.trim(),
@@ -114,7 +114,7 @@ public class FallbackRules {
             if (value == null) {
                 return;
             }
-            String name = rawName.toLowerCase(Locale.ROOT);
+            String name = rawName.toLowerCase(Locale.ROOT).replace('_', ' ');
             Range range = rangeFor(name, value);
             if (range == null) {
                 flagged.add(new FlaggedValue(rawName, String.valueOf(value), "unknown",
@@ -134,12 +134,16 @@ public class FallbackRules {
                 recommendations.add("Ask a clinician to interpret " + rawName + " in context of the full report.");
             }
         });
+        boolean anyOutside = !recommendations.isEmpty();
+        if (flagged.stream().anyMatch(value -> "unknown".equals(value.status()))) {
+            recommendations.add("Some markers have no local reference range. Ask a clinician about them.");
+        }
         if (recommendations.isEmpty()) {
             recommendations.add("Entered values sit in a general reference window. A clinician should still review the full report.");
         }
-        String summary = flagged.isEmpty()
-                ? "AI unavailable, showing basic analysis. No values were outside the local reference table."
-                : "AI unavailable, showing basic analysis. Some values were outside a general reference window.";
+        String summary = anyOutside
+                ? "AI unavailable, showing basic analysis. Some values were outside a general reference window."
+                : "AI unavailable, showing basic analysis. No values were outside the local reference table.";
         return new BloodFallback(summary, flagged, recommendations);
     }
 
@@ -185,6 +189,9 @@ public class FallbackRules {
                 return new Range(70, 100, "mg/dL fasting (general)");
             }
             return new Range(3.9, 5.6, "mmol/L fasting (general)");
+        }
+        if (name.contains("a1c")) {
+            return new Range(4.0, 5.6, "% (general)");
         }
         if (name.contains("hemoglobin") || name.equals("hb") || name.contains("hgb")) {
             return new Range(12, 17, "g/dL (general adult)");

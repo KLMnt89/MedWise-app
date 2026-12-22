@@ -95,11 +95,11 @@ const styles = StyleSheet.create({
   },
   disclaimerTitle: {
     ...type.bodyMedium,
-    color: '#B54708',
+    color: colors.warningDark,
   },
   disclaimerBody: {
     ...type.caption,
-    color: '#8A5A0A',
+    color: colors.textSecondary,
     lineHeight: 18,
   },
   version: {

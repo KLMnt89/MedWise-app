@@ -25,6 +25,7 @@ public class BloodService {
 
     private final BloodReportRepository bloodReportRepository;
     private final ExaService exaService;
+    private final GeminiService geminiService;
     private final FallbackRules fallbackRules;
     private final CurrentUserService currentUserService;
     private final HealthosProperties properties;
@@ -33,6 +34,7 @@ public class BloodService {
     public BloodService(
             BloodReportRepository bloodReportRepository,
             ExaService exaService,
+            GeminiService geminiService,
             FallbackRules fallbackRules,
             CurrentUserService currentUserService,
             HealthosProperties properties,
@@ -40,6 +42,7 @@ public class BloodService {
     ) {
         this.bloodReportRepository = bloodReportRepository;
         this.exaService = exaService;
+        this.geminiService = geminiService;
         this.fallbackRules = fallbackRules;
         this.currentUserService = currentUserService;
         this.properties = properties;
@@ -60,9 +63,20 @@ public class BloodService {
                 Recommendations must be short and non-diagnostic. Do not diagnose.
                 """.formatted(valuesJson == null ? "{}" : valuesJson);
 
-        Optional<JsonNode> ai = manual.isEmpty()
-                ? Optional.empty()
-                : exaService.generateJson(prompt);
+        Optional<JsonNode> ai = Optional.empty();
+        String source = "EXA";
+        if (bytes != null) {
+            ai = geminiService.generateJson(prompt, bytes, ImagePayload.mimeType(image));
+            source = "GEMINI";
+        }
+        if (ai.isEmpty() && !manual.isEmpty()) {
+            ai = exaService.generateJson(prompt);
+            source = "EXA";
+        }
+        if (manual.isEmpty() && (ai.isEmpty() || !ai.get().has("flaggedValues"))) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "Could not read the values in this photo. Type them instead, for example Glucose 7.2.");
+        }
         BloodReport entity = new BloodReport();
         entity.setUserId(currentUserService.id());
         entity.setCreatedAt(Instant.now());
@@ -71,7 +85,7 @@ public class BloodService {
             entity.setSummary(node.path("summary").asText("General information from the report."));
             entity.setFlaggedJson(node.path("flaggedValues").toString());
             entity.setRecommendationsJson(node.path("recommendations").toString());
-            entity.setSource("EXA");
+            entity.setSource(source);
         } else {
             FallbackRules.BloodFallback fallback = fallbackRules.blood(manual);
             entity.setSummary(fallback.summary());

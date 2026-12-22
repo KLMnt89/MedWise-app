@@ -2,12 +2,13 @@
  * HealthOS API client.
  *
  * Override with EXPO_PUBLIC_API_URL.
- * Default is the deployed Render API so Expo Go / Netlify work without extra setup.
+ * Without it, development talks to the local backend and builds to the deployed Render API.
  */
 import { Platform } from 'react-native';
 
 export const API_BASE_URL = (
-  process.env.EXPO_PUBLIC_API_URL || 'https://medwise-api-dghq.onrender.com'
+  process.env.EXPO_PUBLIC_API_URL ||
+  (__DEV__ ? 'http://localhost:8080' : 'https://medwise-api-dghq.onrender.com')
 ).replace(/\/$/, '');
 
 export function apiUrl(path) {
@@ -24,7 +25,10 @@ async function handle(response) {
     body = null;
   }
   if (!response.ok) {
-    const message = body?.message || `Request failed (${response.status})`;
+    const offline = !body && response.status >= 500;
+    const message = offline
+      ? 'The HealthOS server is not running. Please try again later.'
+      : body?.message || `Request failed (${response.status})`;
     throw new Error(message);
   }
   return body;
@@ -86,17 +90,25 @@ export function parseLabValues(text) {
     return trimmed;
   }
   const out = {};
-  const re = /([A-Za-z][A-Za-z0-9 %\-]*)\s*[:=]?\s*(\d+(?:\.\d+)?)/g;
+  // a value is a whole number of its own, so "Glucose 72" is never read as "Glucose 7" and 2
+  const re = /([A-Za-z][\w%-]*(?: +[A-Za-z][\w%-]*)*)\s*[:=]?\s*(?<![\w.,])(\d+(?:[.,]\d+)?)/g;
   let match = re.exec(trimmed);
   while (match) {
     const key = match[1].trim().toLowerCase().replace(/\s+/g, '_');
-    out[key] = Number(match[2]);
+    out[key] = Number(match[2].replace(',', '.'));
     match = re.exec(trimmed);
   }
   if (Object.keys(out).length === 0) {
     throw new Error('Enter values like Glucose 7.2 or JSON {"glucose": 7.2}');
   }
   return JSON.stringify(out);
+}
+
+/** Values outside their range; markers without a known range are listed but not counted. */
+export function flaggedCount(report) {
+  return (report?.flaggedValues ?? []).filter(({ status }) =>
+    ['high', 'low'].includes(String(status).toLowerCase())
+  ).length;
 }
 
 export async function pingHealth() {
