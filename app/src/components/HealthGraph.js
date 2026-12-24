@@ -3,20 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, Line, LinearGradient, Circle as SvgCircle, Stop } from 'react-native-svg';
 import Icon from './Icon';
 import { CATEGORY_ICON } from '../constants/icons';
-import { colors, fonts, gradients, radii, type } from '../theme';
-
-const SOFT = {
-  medicine: colors.medicineSoft,
-  blood: colors.bloodSoft,
-  water: colors.waterSoft,
-  assistant: colors.assistantSoft,
-};
-const DARK = {
-  medicine: colors.medicineDark,
-  blood: colors.bloodDark,
-  water: colors.waterDark,
-  assistant: colors.assistantDark,
-};
+import { colors, fonts, gradients, radii, tones, type } from '../theme';
 
 export default function HealthGraph({ score = 0, nodes, size = 300 }) {
   const [activeKey, setActiveKey] = useState(nodes[0]?.key ?? null);
@@ -54,23 +41,22 @@ export default function HealthGraph({ score = 0, nodes, size = 300 }) {
               y1={cy}
               x2={node.x}
               y2={node.y}
-              stroke={node.key === activeKey ? DARK[node.tone] : colors.border}
+              stroke={node.key === activeKey ? tones[node.tone].text : colors.border}
               strokeWidth={node.key === activeKey ? 2.5 : 1.5}
             />
           ))}
           <SvgCircle cx={cx} cy={cy} r={coreR} fill="url(#coreGrad)" />
         </Svg>
 
-        <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+        <View style={[StyleSheet.absoluteFill, { pointerEvents: 'box-none' }]}>
           <View
             style={[
               styles.coreLabel,
-              { left: cx - coreR, top: cy - coreR, width: coreR * 2, height: coreR * 2, borderRadius: coreR },
+              { pointerEvents: 'none', left: cx - coreR, top: cy - coreR, width: coreR * 2, height: coreR * 2, borderRadius: coreR },
             ]}
-            pointerEvents="none"
           >
-            <Text style={styles.coreScore}>{score}</Text>
-            <Text style={styles.coreCaption}>Health Core</Text>
+            <Text maxFontSizeMultiplier={1.2} style={styles.coreScore}>{score}</Text>
+            <Text maxFontSizeMultiplier={1.2} style={styles.coreCaption}>Score</Text>
           </View>
 
           {positions.map((node) => {
@@ -78,6 +64,9 @@ export default function HealthGraph({ score = 0, nodes, size = 300 }) {
             return (
               <Pressable
                 key={node.key}
+                accessibilityRole="button"
+                accessibilityLabel={`Show ${node.label}`}
+                aria-expanded={isActive}
                 onPress={() => setActiveKey(node.key)}
                 style={[
                   styles.node,
@@ -87,9 +76,9 @@ export default function HealthGraph({ score = 0, nodes, size = 300 }) {
                     width: nodeR * 2,
                     height: nodeR * 2,
                     borderRadius: nodeR,
-                    backgroundColor: SOFT[node.tone],
+                    backgroundColor: tones[node.tone].soft,
                     borderWidth: isActive ? 2 : 0,
-                    borderColor: DARK[node.tone],
+                    borderColor: tones[node.tone].text,
                   },
                 ]}
               >
@@ -97,7 +86,7 @@ export default function HealthGraph({ score = 0, nodes, size = 300 }) {
                   family={CATEGORY_ICON[node.tone]?.family}
                   name={CATEGORY_ICON[node.tone]?.name}
                   size={nodeR * 0.85}
-                  color={DARK[node.tone]}
+                  color={tones[node.tone].text}
                 />
               </Pressable>
             );
@@ -106,15 +95,15 @@ export default function HealthGraph({ score = 0, nodes, size = 300 }) {
       </View>
 
       {active ? (
-        <View style={[styles.panel, { backgroundColor: SOFT[active.tone] }]}>
+        <View style={[styles.panel, { backgroundColor: tones[active.tone].soft }]}>
           <View style={styles.panelHeader}>
             <Icon
               family={CATEGORY_ICON[active.tone]?.family}
               name={CATEGORY_ICON[active.tone]?.name}
               size={16}
-              color={DARK[active.tone]}
+              color={tones[active.tone].text}
             />
-            <Text style={[styles.panelTitle, { color: DARK[active.tone] }]}>{active.label}</Text>
+            <Text style={[styles.panelTitle, { color: tones[active.tone].text }]}>{active.label}</Text>
           </View>
           <Text style={styles.panelBody}>{active.summary}</Text>
         </View>
@@ -154,9 +143,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     marginBottom: 6,
-  },
-  panelEmoji: {
-    fontSize: 16,
   },
   panelTitle: {
     ...type.bodyMedium,

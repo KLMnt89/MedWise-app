@@ -1,163 +1,174 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { IconButton } from '../components/Buttons';
 import ChatBubble from '../components/ChatBubble';
-import { colors, fonts, gradients, radii, spacing, type } from '../theme';
-import { getChatHistory, sendChatMessage } from '../api/client';
-
-const CONTEXT_CHIPS = [
-  { label: 'Medicine', emoji: '💊' },
-  { label: 'Blood', emoji: '🩸' },
-  { label: 'Water', emoji: '💧' },
-  { label: 'History', emoji: '🕐' },
-];
+import Icon from '../components/Icon';
+import Notice from '../components/Notice';
+import { Input } from '../components/ScanForm';
+import { TAB_BAR_SPACE } from '../components/Screen';
+import ScreenHeader from '../components/ScreenHeader';
+import { clearChat, getChatHistory, sendChatMessage } from '../api/client';
+import { useLoad } from '../hooks/useLoad';
+import { confirm } from '../utils/confirm';
+import { buttonGradients, colors, MAX_WIDTH, radii, spacing, type } from '../theme';
 
 const SUGGESTIONS = [
-  'Based on everything I logged today, what should I pay attention to?',
-  'Am I drinking enough water today?',
-  'Any patterns in my last blood report?',
+  'What should I pay attention to today?',
+  'Explain my last blood report',
+  'What should I ask my doctor?',
 ];
 
+function useKeyboardVisible() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setVisible(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return visible;
+}
+
 export default function ChatScreen() {
-  const [messages, setMessages] = useState([]);
+  const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardVisible();
+  const { data: messages, setData: setMessages, error: loadError, loading, reload } = useLoad(getChatHistory);
   const [draft, setDraft] = useState('');
-  const [loadingHistory, setLoadingHistory] = useState(true);
   const [sending, setSending] = useState(false);
+  const [error, setError] = useState(null);
   const scrollRef = useRef(null);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const history = await getChatHistory();
-        setMessages(history || []);
-      } catch {
-        // start with an empty conversation if history can't be loaded
-      } finally {
-        setLoadingHistory(false);
-      }
-    })();
-  }, []);
+  const scrollToEnd = useCallback(() => scrollRef.current?.scrollToEnd({ animated: true }), []);
 
-  const scrollToEnd = useCallback(() => {
-    requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
-  }, []);
-
-  const send = useCallback(
-    async (text) => {
-      const content = text.trim();
-      if (!content || sending) return;
-      setDraft('');
-      setMessages((prev) => [...prev, { id: `local-${Date.now()}`, role: 'user', content }]);
-      scrollToEnd();
-      setSending(true);
-      try {
-        const response = await sendChatMessage(content);
-        setMessages((prev) => [...prev, response]);
-      } catch (err) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `error-${Date.now()}`,
-            role: 'assistant',
-            content: `Couldn't reach the AI assistant: ${err?.message || 'unknown error'}`,
-          },
-        ]);
-      } finally {
-        setSending(false);
-        scrollToEnd();
+  const send = async (text) => {
+    const content = text.trim();
+    if (!content || sending || !messages) return;
+    const local = { id: `local-${Date.now()}`, role: 'USER', content };
+    setDraft('');
+    setError(null);
+    setSending(true);
+    setMessages((current) => [...current, local]);
+    try {
+      const reply = await sendChatMessage(content);
+      setMessages((current) => [...current, reply]);
+    } catch (err) {
+      // the connection may have dropped after the server saved the message, so look before offering to resend
+      const copies = (list) => list.filter((message) => message.role === 'USER' && message.content === content).length;
+      const history = await getChatHistory().catch(() => null);
+      if (history && copies(history) > copies(messages)) {
+        setMessages(history);
+        if (history.at(-1).role === 'USER') setError({ title: 'No answer yet', body: 'Your message was sent. Open the chat again in a moment.' });
+      } else {
+        // give the text back so it can be sent again
+        setMessages((current) => current.filter((message) => message !== local));
+        setDraft((current) => current || content);
+        setError({ title: 'Message not sent', body: err.message });
       }
-    },
-    [sending, scrollToEnd]
-  );
+    }
+    setSending(false);
+  };
+
+  const clear = async () => {
+    if (!(await confirm('Clear this chat?', 'All messages are deleted. This cannot be undone.', 'Clear'))) return;
+    try {
+      await clearChat();
+      setMessages([]);
+      setError(null);
+    } catch (err) {
+      setError({ title: 'Chat not cleared', body: err.message });
+    }
+  };
+
+  const onKeyPress = (event) => {
+    // on a computer Enter sends and Shift+Enter adds a line; on phones Enter adds a line
+    if (Platform.OS === 'web' && event.nativeEvent.key === 'Enter' && !event.nativeEvent.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      send(draft);
+    }
+  };
+
+  const canSend = Boolean(draft.trim()) && !sending && Boolean(messages);
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={styles.header}>
-        <LinearGradient colors={gradients.assistant} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.headerIcon}>
-          <Text style={styles.headerEmoji}>✨</Text>
-        </LinearGradient>
-        <View>
-          <Text style={styles.headerTitle}>Health Assistant</Text>
-          <Text style={styles.headerSubtitle}>Your health context is connected</Text>
+    <KeyboardAvoidingView style={styles.screen} behavior="padding">
+      <View style={[styles.column, styles.header, { paddingTop: insets.top + spacing.xl }]}>
+        <View style={styles.headerText}>
+          <ScreenHeader title="Assistant" subtitle="Answers use what you logged" />
         </View>
+        {messages?.length ? <IconButton icon="trash-2" label="Clear chat" onPress={clear} disabled={sending} /> : null}
       </View>
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.chipRow}
-        contentContainerStyle={styles.chipRowContent}
-      >
-        {CONTEXT_CHIPS.map((chip) => (
-          <View key={chip.label} style={styles.contextChip}>
-            <Text style={styles.contextChipEmoji}>{chip.emoji}</Text>
-            <Text style={styles.contextChipText}>{chip.label}</Text>
-          </View>
-        ))}
-      </ScrollView>
 
       <ScrollView
         ref={scrollRef}
         style={styles.list}
         contentContainerStyle={styles.listContent}
         onContentSizeChange={scrollToEnd}
-        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
-        {loadingHistory ? (
-          <ActivityIndicator color={colors.assistantDark} style={{ marginTop: 24 }} />
-        ) : messages.length === 0 ? (
-          <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>Ask me anything about your health data</Text>
-            <View style={styles.suggestions}>
-              {SUGGESTIONS.map((s) => (
-                <Pressable key={s} style={styles.suggestionChip} onPress={() => send(s)}>
-                  <Text style={styles.suggestionText}>{s}</Text>
+        <View role="main" style={[styles.column, styles.messages]} accessibilityLiveRegion="polite">
+          {loading ? <ActivityIndicator color={colors.assistantDark} accessibilityLabel="Loading" /> : null}
+          {loadError ? <Notice tone="error" title="Can't load the chat" body={loadError} actionLabel="Try again" onAction={reload} /> : null}
+          {messages && !messages.length ? (
+            <>
+              <Text style={styles.hint}>Try one of these:</Text>
+              {SUGGESTIONS.map((suggestion) => (
+                <Pressable
+                  key={suggestion}
+                  accessibilityRole="button"
+                  onPress={() => send(suggestion)}
+                  style={({ pressed }) => [styles.suggestion, { opacity: pressed ? 0.7 : 1 }]}
+                >
+                  <Text style={styles.suggestionText}>{suggestion}</Text>
                 </Pressable>
               ))}
+            </>
+          ) : null}
+          {messages?.map((message) => (
+            <ChatBubble key={message.id} role={message.role} content={message.content} source={message.source} />
+          ))}
+          {sending ? (
+            <View style={styles.typing}>
+              <ActivityIndicator size="small" color={colors.assistantDark} />
+              <Text style={styles.hint}>Thinking…</Text>
             </View>
-          </View>
-        ) : (
-          messages.map((message, index) => (
-            <ChatBubble key={message.id ?? index} role={message.role} content={message.content} />
-          ))
-        )}
-        {sending ? (
-          <View style={styles.typingRow}>
-            <ActivityIndicator size="small" color={colors.assistantDark} />
-            <Text style={styles.typingText}>Thinking…</Text>
-          </View>
-        ) : null}
+          ) : null}
+          {error ? <Notice tone="error" title={error.title} body={error.body} /> : null}
+        </View>
       </ScrollView>
 
-      <View style={styles.inputBar}>
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          placeholder="Type a message…"
-          placeholderTextColor={colors.textMuted}
-          style={styles.input}
-          multiline
-          onSubmitEditing={() => send(draft)}
-        />
-        <Pressable
-          onPress={() => send(draft)}
-          disabled={!draft.trim() || sending}
-          style={{ opacity: !draft.trim() || sending ? 0.4 : 1 }}
-        >
-          <LinearGradient colors={gradients.assistant} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.sendBtn}>
-            <Text style={styles.sendArrow}>➤</Text>
-          </LinearGradient>
-        </Pressable>
+      <View
+        style={[
+          styles.column,
+          styles.footer,
+          { paddingBottom: keyboard ? spacing.md : insets.bottom + TAB_BAR_SPACE },
+        ]}
+      >
+        <View style={styles.inputRow}>
+          <Input
+            accessibilityLabel="Message"
+            value={draft}
+            onChangeText={setDraft}
+            onKeyPress={onKeyPress}
+            placeholder="Ask about your log"
+            maxLength={2000}
+            multiline
+            rows={1}
+            style={styles.input}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Send"
+            onPress={() => send(draft)}
+            disabled={!canSend}
+            style={({ pressed }) => [styles.send, { opacity: !canSend ? 0.45 : pressed ? 0.8 : 1 }]}
+          >
+            <Icon name="arrow-up" size={22} />
+          </Pressable>
+        </View>
+        <Text style={styles.safety}>Not for emergencies. Call your local emergency number.</Text>
       </View>
     </KeyboardAvoidingView>
   );
@@ -168,131 +179,73 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
+  column: {
+    width: '100%',
+    maxWidth: MAX_WIDTH,
+    alignSelf: 'center',
+    paddingHorizontal: spacing.xl,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: spacing.xl,
-    paddingTop: 64,
-    paddingBottom: spacing.lg,
+    paddingBottom: spacing.md,
   },
-  headerIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerEmoji: {
-    fontSize: 18,
-  },
-  headerTitle: {
-    ...type.title,
-    color: colors.textPrimary,
-  },
-  headerSubtitle: {
-    marginTop: 2,
-    ...type.caption,
-    color: colors.textSecondary,
-  },
-  chipRow: {
-    flexGrow: 0,
-    marginBottom: spacing.sm,
-  },
-  chipRowContent: {
-    paddingHorizontal: spacing.xl,
-    gap: 8,
-  },
-  contextChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.assistantSoft,
-    borderRadius: radii.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    marginRight: 8,
-  },
-  contextChipEmoji: {
-    fontSize: 12,
-  },
-  contextChipText: {
-    fontSize: 12,
-    fontFamily: fonts.bold,
-    color: colors.assistantDark,
+  headerText: {
+    flex: 1,
   },
   list: {
     flex: 1,
   },
   listContent: {
-    paddingHorizontal: spacing.xl,
-    paddingBottom: spacing.lg,
-    flexGrow: 1,
+    paddingVertical: spacing.sm,
   },
-  empty: {
-    marginTop: 20,
+  messages: {
     gap: 14,
   },
-  emptyTitle: {
-    ...type.subtitle,
+  hint: {
+    ...type.body,
     color: colors.textSecondary,
   },
-  suggestions: {
-    gap: 10,
-  },
-  suggestionChip: {
+  suggestion: {
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radii.lg,
+    borderRadius: radii.md,
     padding: 14,
   },
   suggestionText: {
     ...type.body,
     color: colors.textPrimary,
   },
-  typingRow: {
+  typing: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginTop: 4,
   },
-  typingText: {
-    ...type.caption,
-    color: colors.textSecondary,
+  footer: {
+    paddingTop: spacing.sm,
+    gap: 6,
   },
-  inputBar: {
+  inputRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 10,
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.sm,
-    paddingBottom: Platform.select({ ios: 128, android: 118, default: 118 }),
-    zIndex: 2,
-    backgroundColor: colors.background,
   },
   input: {
     flex: 1,
-    maxHeight: 110,
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    ...type.body,
-    color: colors.textPrimary,
+    maxHeight: 120,
   },
-  sendBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+  send: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: buttonGradients.assistant[0],
   },
-  sendArrow: {
-    color: colors.textOnPrimary,
-    fontSize: 16,
-    marginLeft: 2,
+  safety: {
+    ...type.caption,
+    textAlign: 'center',
+    color: colors.textMuted,
   },
 });

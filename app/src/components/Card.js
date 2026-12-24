@@ -17,7 +17,6 @@ const styles = StyleSheet.create({
   muted: {
     backgroundColor: colors.surfaceMuted,
     borderColor: 'transparent',
-    shadowOpacity: 0,
-    elevation: 0,
+    boxShadow: 'none',
   },
 });

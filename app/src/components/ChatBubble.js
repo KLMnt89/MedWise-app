@@ -1,17 +1,32 @@
 import { StyleSheet, Text, View } from 'react-native';
+import Icon from './Icon';
+import { CATEGORY_ICON } from '../constants/icons';
 import { colors, radii, type } from '../theme';
 
-export default function ChatBubble({ role, content }) {
-  const isUser = String(role || '').toLowerCase() === 'user';
+const SOURCE = { EXA: 'AI with web search', GEMINI: 'AI', LOCAL_FALLBACK: 'From your log', SAFETY: 'Safety message' };
+
+/** AI answers sometimes contain Markdown; show it as plain text instead of stray symbols. */
+function plain(content) {
+  return String(content ?? '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^[*-]\s+/gm, '• ');
+}
+
+export default function ChatBubble({ role, content, source }) {
+  const isUser = String(role).toLowerCase() === 'user';
   return (
     <View style={[styles.row, isUser && styles.rowUser]}>
       {!isUser ? (
         <View style={styles.avatar}>
-          <Text style={styles.avatarEmoji}>✨</Text>
+          <Icon {...CATEGORY_ICON.assistant} size={14} color={colors.assistantDark} />
         </View>
       ) : null}
-      <View style={[styles.bubble, isUser ? styles.bubbleUser : styles.bubbleAi]}>
-        <Text style={[styles.text, isUser && styles.textUser]}>{content}</Text>
+      <View style={[styles.bubble, isUser ? styles.bubbleUser : styles.bubbleAi, source === 'SAFETY' && styles.bubbleSafety]}>
+        <Text style={styles.text} selectable>
+          {isUser ? content : plain(content)}
+        </Text>
+        {!isUser && SOURCE[source] ? <Text style={styles.source}>{SOURCE[source]}</Text> : null}
       </View>
     </View>
   );
@@ -21,11 +36,10 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    marginBottom: 14,
     gap: 8,
   },
   rowUser: {
-    flexDirection: 'row-reverse',
+    justifyContent: 'flex-end',
   },
   avatar: {
     width: 28,
@@ -35,11 +49,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarEmoji: {
-    fontSize: 14,
-  },
   bubble: {
-    maxWidth: '78%',
+    maxWidth: '82%',
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: radii.lg,
@@ -49,15 +60,22 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 4,
   },
   bubbleUser: {
-    backgroundColor: colors.primary,
+    backgroundColor: '#1D4FD0',
     borderBottomRightRadius: 4,
+  },
+  bubbleSafety: {
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.blood,
   },
   text: {
     ...type.body,
-    lineHeight: 21,
+    lineHeight: 22,
     color: colors.textPrimary,
   },
-  textUser: {
-    color: colors.textOnPrimary,
+  source: {
+    marginTop: 6,
+    ...type.caption,
+    color: colors.textMuted,
   },
 });

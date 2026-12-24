@@ -1,158 +1,188 @@
-import { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Card from '../components/Card';
 import ActionTile from '../components/ActionTile';
-import ScoreRing from '../components/ScoreRing';
 import Badge from '../components/Badge';
+import { PrimaryButton, SecondaryButton, TextButton } from '../components/Buttons';
+import Card from '../components/Card';
 import Logo from '../components/Logo';
-import Icon from '../components/Icon';
-import { CATEGORY_ICON } from '../constants/icons';
-import { flaggedCount, getDashboard } from '../api/client';
-import { colors, gradients, radii, spacing, type } from '../theme';
+import MedicineRow from '../components/MedicineRow';
+import Notice from '../components/Notice';
+import ScoreRing from '../components/ScoreRing';
+import Screen from '../components/Screen';
+import Section from '../components/Section';
+import { addSampleData, getDashboard } from '../api/client';
+import { useAsync } from '../hooks/useAsync';
+import { useLoad } from '../hooks/useLoad';
+import { formatDay } from '../utils/dates';
+import { reportBadge } from '../utils/labValues';
+import { readingsLabel, verdictBadge } from '../utils/water';
+import { colors, fonts, spacing, type } from '../theme';
 
 function greeting() {
   const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 18) return 'Good afternoon';
+  if (hour >= 5 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 18) return 'Good afternoon';
   return 'Good evening';
 }
 
-export default function HomeScreen({ onOpenScan, onOpenChat }) {
-  const [dashboard, setDashboard] = useState(null);
-  const [error, setError] = useState(null);
-  const [refreshing, setRefreshing] = useState(false);
+export default function HomeScreen({ onOpen }) {
+  const { data, setData, error, loading, reload, refresh, refreshing } = useLoad(getDashboard);
+  const sample = useAsync();
 
-  const load = useCallback(async () => {
-    try {
-      const data = await getDashboard();
-      setDashboard(data);
-      setError(null);
-    } catch (err) {
-      setError(err?.message || 'Could not reach HealthOS.');
-    }
-  }, []);
+  const updateMedicine = (updated) =>
+    updated
+      ? setData((current) => ({ ...current, medicines: current.medicines.map((m) => (m.id === updated.id ? updated : m)) }))
+      : reload();
 
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await load();
-    setRefreshing(false);
-  }, [load]);
-
-  const medicinesTaken = dashboard?.todaysMedicines?.filter((m) => m.lastTakenAt)?.length ?? 0;
-  const medicinesTotal = dashboard?.todaysMedicines?.length ?? 0;
-  const latestWater = dashboard?.latestWater;
-  const latestBlood = dashboard?.latestBlood;
+  const trySample = () =>
+    sample.run(async () => {
+      try {
+        await addSampleData();
+      } catch (err) {
+        // it may have been added and only the answer lost
+        const now = await getDashboard().catch(() => null);
+        if (!now?.hasData) throw err;
+      }
+      await reload();
+    });
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primaryDark} />}
-    >
-      <View style={styles.hero}>
-        <LinearGradient colors={gradients.glow} style={styles.glow} pointerEvents="none" />
-        <View style={styles.heroTopRow}>
-          <View style={styles.brandRow}>
-            <Logo size={32} />
-            <Text style={styles.brandName}>HealthOS</Text>
-          </View>
-        </View>
-        <Text style={styles.greeting}>{greeting()}</Text>
-        <Text style={styles.subtitle}>Your health, all in one place</Text>
+    <Screen tabBar refreshing={refreshing} onRefresh={refresh}>
+      <View style={styles.brand}>
+        <Logo size={32} />
+        <Text style={styles.brandName}>HealthOS</Text>
       </View>
+      <Text accessibilityRole="header" aria-level={1} style={styles.greeting}>
+        {greeting()}
+      </Text>
 
-      {error ? (
-        <Card style={styles.errorCard}>
-          <Text style={styles.errorTitle}>Can't reach HealthOS</Text>
-          <Text style={styles.errorBody}>{error}</Text>
-        </Card>
-      ) : (
-        <Card style={styles.scoreCard}>
-          <ScoreRing score={dashboard?.healthScore ?? 0} />
-          <Text style={styles.scoreNote}>
-            {dashboard?.healthScoreNote || 'Scan a medicine, blood test, or water sample to get started.'}
-          </Text>
-        </Card>
-      )}
+      {loading ? <ActivityIndicator color={colors.primaryDark} style={styles.loading} accessibilityLabel="Loading" /> : null}
+      {error ? <Notice tone="error" title="Can't load your data" body={error} actionLabel="Try again" onAction={refresh} /> : null}
 
-      <Text style={styles.sectionTitle}>Today</Text>
-      <View style={styles.todayRow}>
-        <Card style={styles.todayCard}>
-          <Icon family={CATEGORY_ICON.medicine.family} name={CATEGORY_ICON.medicine.name} size={18} color={colors.medicineDark} />
-          <Text style={styles.todayValue}>
-            {medicinesTaken}/{medicinesTotal || 0}
-          </Text>
-          <Text style={styles.todayLabel}>Medicines taken</Text>
-        </Card>
-        <Card style={styles.todayCard}>
-          <Icon family={CATEGORY_ICON.water.family} name={CATEGORY_ICON.water.name} size={18} color={colors.waterDark} />
-          <Text style={styles.todayValue}>{latestWater ? `${latestWater.ph ?? '–'} pH` : '—'}</Text>
-          <Text style={styles.todayLabel}>Latest water check</Text>
-          {latestWater ? (
-            <Badge
-              label={latestWater.verdict || 'Checked'}
-              tone={latestWater.verdict?.toLowerCase().includes('safe') ? 'success' : 'warning'}
-            />
+      {data ? (
+        <>
+          <NextStep step={data.nextStep} onOpen={onOpen} />
+          {!data.hasData ? (
+            <View style={styles.sample}>
+              <SecondaryButton
+                label={sample.loading ? 'Adding…' : 'Look around with sample data'}
+                onPress={trySample}
+                disabled={sample.loading}
+              />
+              <Text style={styles.sampleHint}>It disappears when you add something of your own.</Text>
+              {sample.error ? <Notice tone="error" body={sample.error} /> : null}
+            </View>
+          ) : (
+            <Score score={data.healthScore} factors={data.scoreFactors} />
+          )}
+
+          {data.medicines.length ? (
+            <Section
+              title="Medicines today"
+              action={data.medicines.length > 4 ? <TextButton label="See all" onPress={() => onOpen('history')} /> : null}
+            >
+              <Card style={styles.medicines}>
+                {data.medicines.slice(0, 4).map((medicine) => (
+                  <MedicineRow key={medicine.id} medicine={medicine} onChanged={updateMedicine} />
+                ))}
+              </Card>
+            </Section>
           ) : null}
-        </Card>
-        <Card style={styles.todayCard}>
-          <Icon family={CATEGORY_ICON.blood.family} name={CATEGORY_ICON.blood.name} size={18} color={colors.bloodDark} />
-          <Text style={styles.todayValue}>{flaggedCount(latestBlood)}</Text>
-          <Text style={styles.todayLabel}>Blood values flagged</Text>
-        </Card>
-      </View>
+        </>
+      ) : null}
 
-      <Text style={styles.sectionTitle}>Scan &amp; check</Text>
-      <View style={styles.grid}>
-        <ActionTile label="Scan Medicine" sublabel="Photo or name" tone="medicine" onPress={() => onOpenScan('medicine')} />
-        <ActionTile label="Scan Blood Report" sublabel="Photo or values" tone="blood" onPress={() => onOpenScan('blood')} />
-        <ActionTile label="Check Water" sublabel="pH, TDS, chlorine" tone="water" onPress={() => onOpenScan('water')} />
-        <ActionTile label="AI Health Assistant" sublabel="Ask anything" tone="assistant" onPress={onOpenChat} />
-      </View>
+      <Section title="Add something new">
+        <View style={styles.grid}>
+          <ActionTile label="Medicine" sublabel="Name or photo" tone="medicine" onPress={() => onOpen('medicine')} />
+          <ActionTile label="Blood report" sublabel="Values or photo" tone="blood" onPress={() => onOpen('blood')} />
+          <ActionTile label="Water check" sublabel="Strip or photo" tone="water" onPress={() => onOpen('water')} />
+          <ActionTile label="Ask a question" sublabel="Health assistant" tone="assistant" onPress={() => onOpen('chat')} />
+        </View>
+      </Section>
+
+      {data?.latestBlood || data?.latestWater ? (
+        <Section title="Latest results">
+          <Card style={styles.latest}>
+            {data.latestBlood ? <LatestBlood report={data.latestBlood} /> : null}
+            {data.latestWater ? (
+              <LatestRow
+                title="Water"
+                detail={`${formatDay(data.latestWater.createdAt)} · ${readingsLabel(data.latestWater)}`}
+                badge={verdictBadge(data.latestWater.verdict)}
+              />
+            ) : null}
+          </Card>
+        </Section>
+      ) : null}
 
       <Text style={styles.disclaimer}>
-        {dashboard?.disclaimer ||
-          'HealthOS provides general health information and is not a substitute for professional medical advice.'}
+        HealthOS gives general information. It does not diagnose and does not replace a doctor or pharmacist.
       </Text>
-    </ScrollView>
+    </Screen>
+  );
+}
+
+function NextStep({ step, onOpen }) {
+  return (
+    <LinearGradient colors={['#1C3F8F', '#0F5C63']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.next}>
+      <Text style={styles.nextLabel}>Your next step</Text>
+      <Text accessibilityRole="header" aria-level={2} style={styles.nextTitle}>
+        {step.title}
+      </Text>
+      <Text style={styles.nextBody}>{step.body}</Text>
+      <PrimaryButton tone="light" label={step.actionLabel} onPress={() => onOpen(step.action)} />
+    </LinearGradient>
+  );
+}
+
+function Score({ score, factors }) {
+  return (
+    <Card style={styles.score}>
+      <ScoreRing score={score} />
+      <View style={styles.scoreText}>
+        <Text style={styles.scoreTitle}>Check-in score</Text>
+        {factors.length ? (
+          factors.map((factor) => (
+            <View key={factor.label} style={styles.factor}>
+              <Text style={styles.factorPoints}>{String(factor.points).replace('-', '−')}</Text>
+              <Text style={styles.factorLabel}>{factor.label}</Text>
+            </View>
+          ))
+        ) : (
+          <Text style={styles.factorLabel}>No value we could check is outside a general range.</Text>
+        )}
+        <Text style={styles.scoreNote}>A reminder based on your log, not a medical rating.</Text>
+      </View>
+    </Card>
+  );
+}
+
+function LatestBlood({ report }) {
+  const count = report.flaggedValues.length;
+  return (
+    <LatestRow
+      title="Blood report"
+      detail={`${formatDay(report.createdAt)} · ${count} ${count === 1 ? 'value' : 'values'}`}
+      badge={reportBadge(report)}
+    />
+  );
+}
+
+function LatestRow({ title, detail, badge }) {
+  return (
+    <View style={styles.latestRow}>
+      <View style={styles.latestText}>
+        <Text style={styles.latestTitle}>{title}</Text>
+        <Text style={styles.latestDetail}>{detail}</Text>
+      </View>
+      <Badge label={badge.label} tone={badge.tone} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  content: {
-    paddingBottom: 140,
-  },
-  hero: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: 64,
-    paddingBottom: 44,
-    overflow: 'hidden',
-  },
-  glow: {
-    position: 'absolute',
-    top: -140,
-    left: -60,
-    width: 420,
-    height: 420,
-    borderRadius: 210,
-  },
-  heroTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.xl,
-  },
-  brandRow: {
+  brand: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
@@ -165,77 +195,104 @@ const styles = StyleSheet.create({
     ...type.display,
     color: colors.textPrimary,
   },
-  subtitle: {
-    marginTop: 4,
+  loading: {
+    paddingVertical: 80,
+  },
+  next: {
+    borderRadius: 24,
+    padding: spacing.xl,
+    gap: spacing.md,
+  },
+  nextLabel: {
+    ...type.caption,
+    color: 'rgba(255,255,255,0.8)',
+  },
+  nextTitle: {
+    fontSize: 23,
+    lineHeight: 31,
+    paddingBottom: 2, // Android clips the tail of "g" at large text sizes
+    fontFamily: fonts.bold,
+    letterSpacing: -0.4,
+    color: '#FFFFFF',
+  },
+  nextBody: {
     ...type.body,
-    color: colors.textSecondary,
+    lineHeight: 22,
+    color: 'rgba(255,255,255,0.86)',
   },
-  scoreCard: {
-    marginHorizontal: spacing.xl,
-    marginTop: -8,
-    alignItems: 'center',
-    paddingVertical: 26,
-  },
-  scoreNote: {
-    marginTop: 16,
-    textAlign: 'center',
-    ...type.body,
-    color: colors.textSecondary,
-    paddingHorizontal: 8,
-  },
-  errorCard: {
-    marginHorizontal: spacing.xl,
-    marginTop: -8,
-    backgroundColor: colors.dangerSoft,
-    borderColor: colors.bloodDark,
-  },
-  errorTitle: {
-    ...type.subtitle,
-    color: colors.bloodDark,
-  },
-  errorBody: {
-    marginTop: 6,
-    ...type.body,
-    color: colors.textSecondary,
-  },
-  sectionTitle: {
-    ...type.label,
-    color: colors.textMuted,
-    marginTop: spacing.xxl,
-    marginBottom: spacing.md,
-    marginHorizontal: spacing.xl,
-  },
-  todayRow: {
-    flexDirection: 'row',
-    gap: 10,
-    paddingHorizontal: spacing.xl,
-  },
-  todayCard: {
-    flex: 1,
-    alignItems: 'flex-start',
-    padding: 14,
-    gap: 4,
-  },
-  todayValue: {
-    ...type.title,
-    fontSize: 18,
-    color: colors.textPrimary,
-  },
-  todayLabel: {
+  sampleHint: {
     ...type.caption,
     color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  sample: {
+    gap: spacing.md,
+  },
+  score: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+  },
+  scoreText: {
+    flex: 1,
+    gap: 6,
+  },
+  scoreTitle: {
+    ...type.subtitle,
+    color: colors.textPrimary,
+  },
+  factor: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  factorPoints: {
+    ...type.bodyMedium,
+    minWidth: 28,
+    color: colors.warningDark,
+  },
+  factorLabel: {
+    flex: 1,
+    ...type.body,
+    color: colors.textPrimary,
+  },
+  scoreNote: {
+    ...type.caption,
+    color: colors.textMuted,
+  },
+  medicines: {
+    gap: 16,
   },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 12,
-    paddingHorizontal: spacing.xl,
+  },
+  latest: {
+    gap: 18,
+  },
+  latestRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+  },
+  latestText: {
+    flexGrow: 1,
+    flexShrink: 1,
+  },
+  latestTitle: {
+    ...type.bodyMedium,
+    color: colors.textPrimary,
+  },
+  latestDetail: {
+    marginTop: 2,
+    ...type.caption,
+    color: colors.textSecondary,
   },
   disclaimer: {
-    marginTop: spacing.xxl,
-    marginHorizontal: spacing.xl,
-    fontSize: 12,
-    lineHeight: 18,
+    marginTop: spacing.md,
+    ...type.caption,
+    lineHeight: 19,
     color: colors.textMuted,
   },
 });

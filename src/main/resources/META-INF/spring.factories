@@ -1,0 +1,3 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+com.healthos.healthos.config.DotenvEnvironmentPostProcessor,\
+com.healthos.healthos.config.ProdDataSourceEnvironmentPostProcessor

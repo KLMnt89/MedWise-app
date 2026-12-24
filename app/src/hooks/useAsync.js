@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 
-export async function withMinDuration(promise, ms) {
+/** Keeps a fast answer from flashing the scanning screen for a few milliseconds. */
+async function atLeast(ms, promise) {
   const [result] = await Promise.all([promise, new Promise((resolve) => setTimeout(resolve, ms))]);
   return result;
 }
@@ -13,14 +14,14 @@ export function useAsync() {
     setLoading(true);
     setError(null);
     try {
-      return await task();
+      return await atLeast(500, task());
     } catch (err) {
-      setError(err?.message || 'Something went wrong.');
+      setError(err.message);
       return undefined;
     } finally {
       setLoading(false);
     }
   }, []);
 
-  return { loading, error, setError, run };
+  return { loading, error, run };
 }

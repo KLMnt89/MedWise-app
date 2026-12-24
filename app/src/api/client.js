@@ -1,167 +1,132 @@
 /**
  * HealthOS API client.
  *
- * Override with EXPO_PUBLIC_API_URL.
- * Without it, development talks to the local backend and builds to the deployed Render API.
+ * Override the server with EXPO_PUBLIC_API_URL. Without it, development talks to port 8080 on the
+ * computer running Expo (so a phone on the same Wi-Fi works too) and builds use the Render API.
  */
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
+import { getDeviceKey } from './device';
+import { photoPart } from './photo';
+import { valuesToJson } from '../utils/labValues';
 
-export const API_BASE_URL = (
-  process.env.EXPO_PUBLIC_API_URL ||
-  (__DEV__ ? 'http://localhost:8080' : 'https://medwise-api-dghq.onrender.com')
-).replace(/\/$/, '');
-
-export function apiUrl(path) {
-  const suffix = path.startsWith('/') ? path : `/${path}`;
-  return `${API_BASE_URL}${suffix}`;
+function developmentUrl() {
+  const host = Platform.OS === 'web' ? window.location.hostname : Constants.expoConfig?.hostUri?.split(':')[0];
+  return `http://${host || 'localhost'}:8080`;
 }
 
-async function handle(response) {
-  const text = await response.text();
+export const API_BASE_URL = (
+  process.env.EXPO_PUBLIC_API_URL || (__DEV__ ? developmentUrl() : 'https://medwise-api-dghq.onrender.com')
+).replace(/\/$/, '');
+
+/** The server may try two AI services for 35 s each, and a sleeping host needs time to start. Its own answer must still arrive. */
+const TIMEOUT_MS = 120000;
+
+async function request(path, options = {}) {
+  let deviceKey;
+  try {
+    deviceKey = await getDeviceKey();
+  } catch (err) {
+    if (__DEV__) console.log('Device key failed:', err);
+    throw new Error(
+      Platform.OS === 'web'
+        ? 'This browser blocks storage for this site. HealthOS needs it to keep your records apart. Allow site data and reload.'
+        : 'This phone did not let HealthOS open its secure storage. Unlock the phone and try again.'
+    );
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let response;
+  let text;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers: { ...options.headers, 'X-Device-Key': deviceKey },
+      signal: controller.signal,
+    });
+    text = await response.text();
+  } catch (err) {
+    // the message below is a guess for the user; the real cause helps whoever is developing
+    if (__DEV__) console.log(`${path} failed:`, err);
+    throw new Error(
+      controller.signal.aborted
+        ? 'The server took too long to answer. Try again.'
+        : 'No connection to the HealthOS server. Check your internet and try again.'
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
   let body = null;
   try {
     body = text ? JSON.parse(text) : null;
   } catch {
-    body = null;
+    // not JSON: a proxy or hosting error page
   }
   if (!response.ok) {
-    const offline = !body && response.status >= 500;
-    const message = offline
-      ? 'The HealthOS server is not running. Please try again later.'
-      : body?.message || `Request failed (${response.status})`;
-    throw new Error(message);
+    const error = new Error(
+      body?.message ||
+        (response.status >= 500
+          ? 'The HealthOS server is not running. Try again later.'
+          : `Request failed (${response.status}).`)
+    );
+    error.status = response.status;
+    throw error;
   }
   return body;
 }
 
-export async function getJson(path) {
-  const response = await fetch(apiUrl(path));
-  return handle(response);
-}
+const post = (path) => request(path, { method: 'POST' });
+const remove = (path) => request(path, { method: 'DELETE' });
 
-export async function postJson(path, payload) {
-  const response = await fetch(apiUrl(path), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+/** Already gone is what the user asked for: the answer to the first try may have been lost. */
+const removeRecord = (path) =>
+  remove(path).catch((err) => {
+    if (err.status !== 404) throw err;
+    return null;
   });
-  return handle(response);
-}
 
-export async function postForm(path, fields) {
+const postJson = (path, payload) =>
+  request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+
+async function postForm(path, { image, ...fields }) {
   const form = new FormData();
-  for (const [key, value] of Object.entries(fields)) {
-    if (value === undefined || value === null || value === '') {
-      continue;
-    }
-    if (key === 'image') {
-      await appendImage(form, value);
-      continue;
-    }
-    form.append(key, value);
-  }
-  const response = await fetch(apiUrl(path), { method: 'POST', body: form });
-  return handle(response);
-}
-
-async function appendImage(form, image) {
-  if (!image) {
-    return;
-  }
-  const uri = image.uri || image;
-  const name = image.name || (typeof uri === 'string' ? uri.split('/').pop() : 'scan.jpg') || 'scan.jpg';
-  const type = image.mimeType || image.type || 'image/jpeg';
-  if (Platform.OS === 'web') {
-    const blob = await fetch(uri).then((res) => res.blob());
-    form.append('image', blob, name);
-    return;
-  }
-  form.append('image', { uri, name, type });
-}
-
-/** Turn "Glucose 7.2, Vitamin D 18" or {"glucose":7.2} into a JSON string for POST /api/blood/scan. */
-export function parseLabValues(text) {
-  if (!text || !String(text).trim()) {
-    return undefined;
-  }
-  const trimmed = String(text).trim();
-  if (trimmed.startsWith('{')) {
-    JSON.parse(trimmed);
-    return trimmed;
-  }
-  const out = {};
-  // a value is a whole number of its own, so "Glucose 72" is never read as "Glucose 7" and 2
-  const re = /([A-Za-z][\w%-]*(?: +[A-Za-z][\w%-]*)*)\s*[:=]?\s*(?<![\w.,])(\d+(?:[.,]\d+)?)/g;
-  let match = re.exec(trimmed);
-  while (match) {
-    const key = match[1].trim().toLowerCase().replace(/\s+/g, '_');
-    out[key] = Number(match[2].replace(',', '.'));
-    match = re.exec(trimmed);
-  }
-  if (Object.keys(out).length === 0) {
-    throw new Error('Enter values like Glucose 7.2 or JSON {"glucose": 7.2}');
-  }
-  return JSON.stringify(out);
-}
-
-/** Values outside their range; markers without a known range are listed but not counted. */
-export function flaggedCount(report) {
-  return (report?.flaggedValues ?? []).filter(({ status }) =>
-    ['high', 'low'].includes(String(status).toLowerCase())
-  ).length;
-}
-
-export async function pingHealth() {
-  return getJson('/api/health');
-}
-
-export async function getDashboard() {
-  return getJson('/api/dashboard');
-}
-
-export async function scanMedicine({ name, image }) {
-  return postForm('/api/medicine/scan', { name, image });
-}
-
-export async function markMedicineTaken(id) {
-  const response = await fetch(apiUrl(`/api/medicine/${id}/taken`), { method: 'POST' });
-  return handle(response);
-}
-
-export async function listMedicines() {
-  return getJson('/api/medicine');
-}
-
-export async function scanBlood({ values, image }) {
-  const encoded = values ? parseLabValues(values) : undefined;
-  return postForm('/api/blood/scan', { values: encoded, image });
-}
-
-export async function listBloodScans() {
-  return getJson('/api/blood');
-}
-
-export async function checkWater({ ph, tds, chlorine, image }) {
+  Object.entries(fields).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') form.append(key, String(value));
+  });
   if (image) {
-    return postForm('/api/water/check', {
-      ph: ph == null || ph === '' ? undefined : String(ph),
-      tds: tds == null || tds === '' ? undefined : String(tds),
-      chlorine: chlorine == null || chlorine === '' ? undefined : String(chlorine),
-      image,
-    });
+    const part = await photoPart(image);
+    if (Platform.OS === 'web') form.append('image', part, image.fileName || 'scan.jpg');
+    else form.append('image', part);
   }
-  return postJson('/api/water/check', { ph, tds, chlorine });
+  return request(path, { method: 'POST', body: form });
 }
 
-export async function listWaterChecks() {
-  return getJson('/api/water');
-}
+export const getHealth = () => request('/api/health');
+export const getDashboard = () => request('/api/dashboard');
 
-export async function sendChatMessage(message) {
-  return postJson('/api/chat', { message });
-}
+export const scanMedicine = ({ name, image }) => postForm('/api/medicine/scan', { name, image });
+export const listMedicines = () => request('/api/medicine');
+/** @param requestId the same when trying again, so the server logs the dose once */
+export const logDose = (id, requestId) => post(`/api/medicine/${id}/taken?requestId=${requestId}`);
+/** @param takenAt the dose to undo, so trying again cannot remove an earlier one */
+export const undoDose = (id, takenAt) => remove(`/api/medicine/${id}/taken${takenAt ? `?takenAt=${encodeURIComponent(takenAt)}` : ''}`);
+export const deleteMedicine = (id) => removeRecord(`/api/medicine/${id}`);
 
-export async function getChatHistory() {
-  const data = await getJson('/api/chat');
-  return Array.isArray(data) ? data : [];
-}
+/** @param values the list returned by parseLabValues */
+export const scanBlood = ({ values, image }) =>
+  postForm('/api/blood/scan', { values: values.length ? valuesToJson(values) : undefined, image });
+export const listBloodScans = () => request('/api/blood');
+export const deleteBloodScan = (id) => removeRecord(`/api/blood/${id}`);
+
+export const checkWater = ({ image, ...readings }) =>
+  image ? postForm('/api/water/check', { ...readings, image }) : postJson('/api/water/check', readings);
+export const listWaterChecks = () => request('/api/water');
+export const deleteWaterCheck = (id) => removeRecord(`/api/water/${id}`);
+
+export const sendChatMessage = (message) => postJson('/api/chat', { message });
+export const getChatHistory = () => request('/api/chat');
+export const clearChat = () => remove('/api/chat');
+
+export const addSampleData = () => post('/api/me/sample-data');
+export const deleteEverything = () => remove('/api/me');

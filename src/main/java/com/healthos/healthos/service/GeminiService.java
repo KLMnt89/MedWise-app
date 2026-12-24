@@ -5,8 +5,10 @@ import tools.jackson.databind.ObjectMapper;
 import com.healthos.healthos.config.GeminiProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -29,16 +31,30 @@ public class GeminiService {
     private final GeminiProperties properties;
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
+    private final AiBudget budget;
 
-    public GeminiService(GeminiProperties properties, RestClient geminiRestClient, ObjectMapper objectMapper) {
+    public GeminiService(GeminiProperties properties, RestClient geminiRestClient, ObjectMapper objectMapper, AiBudget budget) {
         this.properties = properties;
         this.restClient = geminiRestClient;
         this.objectMapper = objectMapper;
+        this.budget = budget;
+    }
+
+    public boolean configured() {
+        return properties.apiKey() != null && !properties.apiKey().isBlank();
     }
 
     public Optional<JsonNode> generateJson(String prompt, byte[] imageBytes, String mimeType) {
-        if (properties.apiKey() == null || properties.apiKey().isBlank()) {
+        if (!configured()) {
             log.info("Gemini skipped: API key is not configured");
+            return Optional.empty();
+        }
+        if (!budget.spend()) {
+            log.warn("Gemini skipped: daily AI limit reached");
+            if (imageBytes != null) {
+                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                        "Photo reading has reached its limit for today. Type it instead, without the photo.");
+            }
             return Optional.empty();
         }
         try {
@@ -46,10 +62,10 @@ public class GeminiService {
             String url = properties.baseUrl()
                     + "/models/"
                     + properties.model()
-                    + ":generateContent?key="
-                    + properties.apiKey();
+                    + ":generateContent";
             String raw = restClient.post()
                     .uri(url)
+                    .header("x-goog-api-key", properties.apiKey())
                     .body(body)
                     .retrieve()
                     .body(String.class);
@@ -57,13 +73,18 @@ public class GeminiService {
                 return Optional.empty();
             }
             JsonNode root = objectMapper.readTree(raw);
-            JsonNode textNode = root.path("candidates").path(0).path("content").path("parts").path(0).path("text");
-            if (textNode.isMissingNode() || textNode.asText().isBlank()) {
-                log.warn("Gemini returned no text");
-                return Optional.empty();
+            // a long answer can arrive in several parts, and a "thought" is not part of the answer
+            StringBuilder text = new StringBuilder();
+            for (JsonNode part : root.path("candidates").path(0).path("content").path("parts")) {
+                if (!part.path("thought").asBoolean(false)) {
+                    text.append(part.path("text").asText(""));
+                }
             }
-            String jsonText = stripFences(textNode.asText());
-            return Optional.of(objectMapper.readTree(jsonText));
+            Optional<JsonNode> answer = ExaService.parseJsonFromAnswer(objectMapper, text.toString());
+            if (answer.isEmpty()) {
+                log.warn("Gemini returned no usable answer (finish reason: {})", root.path("candidates").path(0).path("finishReason").asText("none"));
+            }
+            return answer;
         } catch (Exception ex) {
             log.warn("Gemini call failed: {}", ex.getMessage());
             return Optional.empty();
@@ -85,17 +106,5 @@ public class GeminiService {
                 "contents", List.of(content),
                 "generationConfig", generationConfig
         );
-    }
-
-    static String stripFences(String text) {
-        String trimmed = text.trim();
-        if (trimmed.startsWith("```")) {
-            int firstNl = trimmed.indexOf('\n');
-            int lastFence = trimmed.lastIndexOf("```");
-            if (firstNl > 0 && lastFence > firstNl) {
-                return trimmed.substring(firstNl + 1, lastFence).trim();
-            }
-        }
-        return trimmed;
     }
 }

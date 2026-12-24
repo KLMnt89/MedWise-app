@@ -5,7 +5,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true
     },
@@ -23,7 +23,24 @@
     },
     "plugins": [
       "expo-font",
-      "expo-splash-screen"
-    ]
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "backgroundColor": "#080C16"
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "HealthOS uses the photos you choose to read medicine labels, blood reports and water strips.",
+          "cameraPermission": "HealthOS uses the camera to photograph medicine labels, blood reports and water strips.",
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "backgroundColor": "#080C16"
   }
 }

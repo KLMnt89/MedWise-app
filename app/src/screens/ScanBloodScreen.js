@@ -1,226 +1,193 @@
-import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import ScreenHeader from '../components/ScreenHeader';
-import PhotoCapture from '../components/PhotoCapture';
-import ScanningOverlay from '../components/ScanningOverlay';
-import Card from '../components/Card';
+import { useMemo, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import Badge from '../components/Badge';
-import { PrimaryButton } from '../components/Buttons';
-import { useAsync, withMinDuration } from '../hooks/useAsync';
-import { scanBlood } from '../api/client';
-import { colors, spacing, type } from '../theme';
+import { PrimaryButton, SecondaryButton } from '../components/Buttons';
+import Card from '../components/Card';
+import MarkerRow from '../components/MarkerRow';
+import Notice from '../components/Notice';
+import PhotoCapture from '../components/PhotoCapture';
+import { Disclaimer, FieldLabel, Input, sourceLabel } from '../components/ScanForm';
+import ScanningOverlay from '../components/ScanningOverlay';
+import Screen from '../components/Screen';
+import ScreenHeader from '../components/ScreenHeader';
+import { deleteBloodScan, scanBlood } from '../api/client';
+import { useAsync } from '../hooks/useAsync';
+import { usePhotoReading } from '../hooks/usePhotoReading';
+import { amountLabel, markerLabel, parseLabValues, replacesReport, unreadParts } from '../utils/labValues';
+import { colors, radii, type } from '../theme';
 
-const STATUS_TONE = {
-  high: 'danger',
-  low: 'warning',
-  normal: 'success',
-};
-
-export default function ScanBloodScreen({ onBack }) {
+export default function ScanBloodScreen({ onBack, onOpen }) {
   const [image, setImage] = useState(null);
-  const [values, setValues] = useState('');
+  const [text, setText] = useState('');
   const [result, setResult] = useState(null);
+  const [correcting, setCorrecting] = useState(null); // the saved report being corrected
+  const [keptOld, setKeptOld] = useState(false);
   const { loading, error, run } = useAsync();
+  const photoReading = usePhotoReading();
+  const values = useMemo(() => parseLabValues(text), [text]);
+  const unread = useMemo(() => unreadParts(text), [text]);
+  const unclear = values.find((value) => value.value === null);
 
-  const canAnalyze = Boolean(image || values.trim());
-
-  const analyze = () =>
-    run(async () => {
-      const response = await withMinDuration(scanBlood({ values: values.trim() || undefined, image }), 2600);
-      setResult(response);
-      return response;
+  const submit = async () => {
+    const response = await run(async () => {
+      const saved = await scanBlood({ values, image });
+      const replaces = correcting && replacesReport(saved, correcting);
+      // if this fails the old one can be deleted in History
+      if (replaces) await deleteBloodScan(correcting.id).catch(() => {});
+      setKeptOld(Boolean(correcting) && !replaces);
+      return saved;
     });
+    if (response) {
+      setResult(response);
+      setCorrecting(null);
+    }
+  };
+
+  // the typed text and photo stay, so a missing unit or misread value is quick to fix
+  const correct = () => {
+    setCorrecting(result);
+    setResult(null);
+  };
+
+  if (result) {
+    return (
+      <Screen>
+        <ScreenHeader title="Blood report" subtitle="Saved to your history" tone="blood" onBack={onBack} />
+        {keptOld ? (
+          <Notice
+            tone="warning"
+            title="Your earlier report was kept"
+            body="It has values read from the photo that this one does not. Delete it in History if you don't need it."
+          />
+        ) : null}
+        <Card style={styles.summary}>
+          <View style={styles.badge}>
+            <Badge label={sourceLabel(result)} />
+          </View>
+          <Text style={styles.summaryText}>{result.summary}</Text>
+          {(result.recommendations ?? []).map((item) => (
+            <Text key={item} style={styles.recommendation}>
+              {item}
+            </Text>
+          ))}
+        </Card>
+        {result.flaggedValues.map((marker, index) => (
+          <MarkerRow key={`${marker.name}-${index}`} marker={marker} />
+        ))}
+        <PrimaryButton label="Prepare summary for a clinician" tone="blood" onPress={() => onOpen('summary')} />
+        <SecondaryButton label="Correct these values" onPress={correct} />
+        <Disclaimer>{result.disclaimer}</Disclaimer>
+      </Screen>
+    );
+  }
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScanningOverlay visible={loading} imageUri={image?.uri} tone="blood" />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <ScreenHeader
-          title="Scan Blood Report"
-          subtitle="Photo of the report, or enter values"
-          tone="blood"
-          onBack={onBack}
-        />
-
-        <PhotoCapture
-          image={image}
-          onChange={setImage}
-          tone="blood"
-          hint="Lay the report flat and make sure the numbers are readable."
-        />
-
-        <Text style={styles.orText}>or enter values manually</Text>
-        <TextInput
-          value={values}
-          onChangeText={setValues}
-          placeholder="e.g. Glucose 7.2, Vitamin D 18, HbA1c 5.4"
-          placeholderTextColor={colors.textMuted}
-          style={styles.input}
-          multiline
-        />
-
-        {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
-        <PrimaryButton
-          label={loading ? 'Analyzing…' : 'Analyze'}
-          onPress={analyze}
-          disabled={!canAnalyze}
-          loading={loading}
-          tone="blood"
-        />
-
-        {result ? (
-          <Card style={styles.resultCard}>
-            <View style={styles.resultHeader}>
-              <Text style={styles.resultTitle}>AI Analysis</Text>
-              {result.fallback ? <Badge label="Basic analysis" tone="warning" /> : <Badge label={result.source === 'GEMINI' ? 'Gemini' : 'Exa'} tone="danger" />}
-            </View>
-
-            {result.summary ? <Text style={styles.summary}>{result.summary}</Text> : null}
-
-            {result.flaggedValues?.length ? (
-              <View style={styles.valuesList}>
-                {result.flaggedValues.map((flag, index) => (
-                  <View key={`${flag.name}-${index}`} style={styles.valueRow}>
-                    <View style={styles.valueMain}>
-                      <Text style={styles.valueName}>{flag.name}</Text>
-                      {flag.note ? <Text style={styles.valueNote}>{flag.note}</Text> : null}
-                    </View>
-                    <View style={styles.valueRight}>
-                      <Text style={styles.valueAmount}>{flag.value}</Text>
-                      <Badge
-                        label={flag.status || 'flagged'}
-                        tone={STATUS_TONE[(flag.status || '').toLowerCase()] || 'neutral'}
-                      />
-                    </View>
-                  </View>
-                ))}
+    <Screen>
+      <ScanningOverlay
+        visible={loading}
+        imageUri={image?.uri}
+        tone="blood"
+        steps={[image ? 'Reading the report…' : 'Comparing with reference ranges…', 'Still working, this can take a moment…']}
+      />
+      <ScreenHeader title="Add a blood report" subtitle="Type the values or photograph the page" tone="blood" onBack={onBack} />
+      <PhotoCapture
+        image={image}
+        onChange={setImage}
+        tone="blood"
+        available={photoReading}
+        hint="Lay the report flat and make sure every number is readable."
+      />
+      <FieldLabel>Values, with their units</FieldLabel>
+      <Input
+        accessibilityLabel="Blood values with units"
+        value={text}
+        onChangeText={setText}
+        placeholder={'Glucose 5.2 mmol/L\nVitamin D 30 ng/mL\nLDL 2.9 mmol/L'}
+        multiline
+        autoCorrect={false}
+        style={styles.input}
+      />
+      {text.trim() ? (
+        <View style={styles.found} accessibilityLiveRegion="polite">
+          <Text style={styles.foundLabel}>
+            {values.length ? 'Understood as:' : 'No values found yet. Write a name and a number, like “Glucose 5.2 mmol/L”.'}
+          </Text>
+          <View style={styles.chips}>
+            {values.map((value, index) => (
+              <View key={`${value.name}-${index}`} style={[styles.chip, (!value.unit || value.value === null) && styles.chipNoUnit]}>
+                <Text style={styles.chipText}>
+                  {markerLabel(value.name)} {amountLabel({ ...value, value: `${value.sign}${value.value ?? value.typed}` })}
+                  {value.unit ? '' : ' (no unit)'}
+                </Text>
               </View>
-            ) : null}
-
-            {result.recommendations?.length ? (
-              <View style={styles.recWrap}>
-                <Text style={styles.recTitle}>Recommendations</Text>
-                {result.recommendations.map((rec, index) => (
-                  <Text key={index} style={styles.recItem}>
-                    •  {rec}
-                  </Text>
-                ))}
-              </View>
-            ) : null}
-
-            <Text style={styles.disclaimer}>{result.disclaimer}</Text>
-          </Card>
-        ) : null}
-
-        <View style={styles.footerSpace} />
-      </ScrollView>
-    </KeyboardAvoidingView>
+            ))}
+          </View>
+        </View>
+      ) : null}
+      {unread.length ? (
+        <Notice
+          tone="warning"
+          title="Not understood, so not checked"
+          body={`${unread.join('; ')}. Write a name, one number and its unit.`}
+        />
+      ) : null}
+      {unclear ? (
+        <Notice
+          tone="error"
+          body={`${markerLabel(unclear.name)} ${unclear.typed} can mean two numbers. Write ${unclear.typed.replace(',', '.')} or ${unclear.typed.replace(',', '')}.`}
+        />
+      ) : null}
+      {error ? <Notice tone="error" body={error} /> : null}
+      <PrimaryButton label="Check values" onPress={submit} disabled={Boolean(unclear) || (!image && !values.length)} loading={loading} tone="blood" />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  content: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: 64,
-    paddingBottom: 40,
-    gap: spacing.lg,
-  },
-  orText: {
-    textAlign: 'center',
-    ...type.caption,
-    color: colors.textMuted,
-  },
   input: {
-    minHeight: 80,
-    backgroundColor: colors.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    minHeight: 148,
+    lineHeight: 24,
     textAlignVertical: 'top',
-    ...type.body,
-    color: colors.textPrimary,
   },
-  errorText: {
-    color: colors.bloodDark,
-    ...type.caption,
+  found: {
+    gap: 8,
   },
-  resultCard: {
-    backgroundColor: colors.bloodSoft,
-    gap: 12,
-  },
-  resultHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  resultTitle: {
-    ...type.subtitle,
-    color: colors.bloodDark,
-  },
-  summary: {
-    ...type.body,
-    color: colors.textPrimary,
-    lineHeight: 21,
-  },
-  valuesList: {
-    gap: 10,
-  },
-  valueRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: 12,
-    padding: 12,
-  },
-  valueMain: {
-    flexShrink: 1,
-    paddingRight: 8,
-  },
-  valueName: {
-    ...type.bodyMedium,
-    color: colors.textPrimary,
-  },
-  valueNote: {
-    marginTop: 2,
+  foundLabel: {
     ...type.caption,
     color: colors.textSecondary,
   },
-  valueRight: {
-    alignItems: 'flex-end',
-    gap: 4,
+  chips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
   },
-  valueAmount: {
-    ...type.bodyMedium,
+  chip: {
+    borderRadius: radii.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: colors.successSoft,
+  },
+  chipNoUnit: {
+    backgroundColor: colors.warningSoft,
+  },
+  chipText: {
+    ...type.caption,
     color: colors.textPrimary,
   },
-  recWrap: {
-    gap: 4,
+  summary: {
+    gap: 10,
   },
-  recTitle: {
-    ...type.label,
-    color: colors.bloodDark,
-    marginBottom: 2,
+  badge: {
+    flexDirection: 'row',
   },
-  recItem: {
+  summaryText: {
+    ...type.subtitle,
+    lineHeight: 23,
+    color: colors.textPrimary,
+  },
+  recommendation: {
     ...type.body,
-    color: colors.textPrimary,
-    lineHeight: 20,
-  },
-  disclaimer: {
-    marginTop: 4,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textMuted,
-  },
-  footerSpace: {
-    height: 40,
+    lineHeight: 22,
+    color: colors.textSecondary,
   },
 });

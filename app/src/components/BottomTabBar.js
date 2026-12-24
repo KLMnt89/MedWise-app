@@ -1,8 +1,9 @@
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from './Icon';
 import { TAB_ICON } from '../constants/icons';
-import { colors, fonts, gradients, radii, shadow } from '../theme';
+import { colors, fonts, gradients, MAX_WIDTH, radii, shadow } from '../theme';
 
 const TABS = [
   { key: 'home', label: 'Home' },
@@ -12,14 +13,22 @@ const TABS = [
 ];
 
 export default function BottomTabBar({ active, onChange }) {
+  const insets = useSafeAreaInsets();
   return (
-    <View style={styles.wrap}>
-      <View style={styles.bar}>
+    <View style={[styles.wrap, { bottom: Math.max(insets.bottom, 16) }]}>
+      <View style={styles.bar} accessibilityRole="tablist">
         {TABS.map((tab) => {
           const isActive = tab.key === active;
           const icon = TAB_ICON[tab.key];
           return (
-            <Pressable key={tab.key} onPress={() => onChange(tab.key)} style={styles.item} hitSlop={6}>
+            <Pressable
+              key={tab.key}
+              accessibilityRole="tab"
+              accessibilityLabel={tab.label}
+              aria-selected={isActive}
+              onPress={() => onChange(tab.key)}
+              style={styles.item}
+            >
               {isActive ? (
                 <LinearGradient
                   colors={gradients.brand}
@@ -46,11 +55,15 @@ export default function BottomTabBar({ active, onChange }) {
 const styles = StyleSheet.create({
   wrap: {
     position: 'absolute',
-    left: 16,
-    right: 16,
-    bottom: Platform.select({ ios: 24, android: 16, default: 20 }),
+    left: 0,
+    right: 0,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    pointerEvents: 'box-none',
   },
   bar: {
+    width: '100%',
+    maxWidth: MAX_WIDTH - 32,
     flexDirection: 'row',
     backgroundColor: colors.backgroundElevated,
     borderWidth: 1,

@@ -10,8 +10,8 @@ export const colors = {
   navyMuted: '#0E1524',
 
   textPrimary: '#F4F7FF',
-  textSecondary: 'rgba(244,247,255,0.62)',
-  textMuted: 'rgba(244,247,255,0.4)',
+  textSecondary: 'rgba(244,247,255,0.72)',
+  textMuted: 'rgba(244,247,255,0.58)',
   textOnPrimary: '#FFFFFF',
   textOnNavy: 'rgba(255,255,255,0.72)',
 
@@ -45,6 +45,7 @@ export const colors = {
   danger: '#FF5D73',
   dangerSoft: 'rgba(255,93,115,0.16)',
   success: '#20E3B2',
+  successDark: '#7BF4D6',
   successSoft: 'rgba(32,227,178,0.16)',
 
   shadow: 'rgba(0,0,0,0.45)',
@@ -58,5 +59,23 @@ export const gradients = {
   blood: ['#FF8095', '#E23A54'],
   water: ['#5FD4F5', '#1596C7'],
   assistant: ['#4CF2C8', '#0FBF95'],
-  glow: ['rgba(47,123,255,0.35)', 'rgba(32,227,178,0.0)'],
+};
+
+/** Darker than the icon gradients so white button text keeps at least 4.5:1 contrast. */
+export const buttonGradients = {
+  primary: ['#2563EB', '#1D4FD0'],
+  medicine: ['#7350F2', '#5F3FDB'],
+  blood: ['#CF2F4A', '#B3203A'],
+  water: ['#0B76A3', '#0A6288'],
+  assistant: ['#0B7A62', '#096650'],
+  light: ['#FFFFFF', '#E9F0FF'], // on coloured cards, with dark text
+};
+
+/** Soft background and readable text colour for each part of the app. */
+export const tones = {
+  primary: { soft: colors.primarySoft, text: colors.primaryDark, solid: colors.primary, gradient: gradients.brand },
+  medicine: { soft: colors.medicineSoft, text: colors.medicineDark, solid: colors.medicine, gradient: gradients.medicine },
+  blood: { soft: colors.bloodSoft, text: colors.bloodDark, solid: colors.blood, gradient: gradients.blood },
+  water: { soft: colors.waterSoft, text: colors.waterDark, solid: colors.water, gradient: gradients.water },
+  assistant: { soft: colors.assistantSoft, text: colors.assistantDark, solid: colors.assistant, gradient: gradients.assistant },
 };

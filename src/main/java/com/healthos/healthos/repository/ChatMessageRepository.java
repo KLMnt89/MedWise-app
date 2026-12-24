@@ -10,5 +10,9 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
 
     List<ChatMessage> findByUserIdOrderByCreatedAtAsc(Long userId);
 
-    List<ChatMessage> findByUserIdAndCreatedAtGreaterThanEqualOrderByCreatedAtAsc(Long userId, Instant from);
+    List<ChatMessage> findTop8ByUserIdOrderByCreatedAtDesc(Long userId);
+
+    void deleteByUserId(Long userId);
+
+    void deleteByUserIdAndCreatedAtGreaterThanEqual(Long userId, Instant from);
 }

@@ -6,15 +6,14 @@ cd "$ROOT"
 
 mkdir -p logs
 
-if [[ ! -f .env ]]; then
-  echo "Missing .env — copy .env.example to .env and set GEMINI_API_KEY (optional for local fallback)."
-  exit 1
+if [[ -f .env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source .env
+  set +a
+else
+  echo "No .env found: running without AI. Copy .env.example to .env to add keys."
 fi
-
-set -a
-# shellcheck disable=SC1091
-source .env
-set +a
 
 if [[ -f .backend.pid ]] && kill -0 "$(cat .backend.pid)" 2>/dev/null; then
   echo "Backend already running (pid $(cat .backend.pid))"

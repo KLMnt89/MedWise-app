@@ -1,52 +1,31 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Icon from './Icon';
 import { CATEGORY_ICON } from '../constants/icons';
-import { colors, fonts, gradients, radii, shadow, type } from '../theme';
+import { colors, radii, shadow, tones, type } from '../theme';
 
-export default function ActionTile({ label, sublabel, tone = 'primary', onPress }) {
-  const grad = GRADIENT[tone] || gradients.brand;
-  const light = LIGHT[tone] || colors.primaryDark;
-  const icon = CATEGORY_ICON[tone] || CATEGORY_ICON.primary;
+export default function ActionTile({ label, sublabel, tone, onPress }) {
+  const icon = CATEGORY_ICON[tone];
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label}. ${sublabel}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.tile, { opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }]}
+      style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
     >
-      <LinearGradient colors={grad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.iconWrap}>
-        <Icon family={icon.family} name={icon.name} size={20} color="#FFFFFF" />
+      <LinearGradient colors={tones[tone].gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.icon}>
+        <Icon family={icon.family} name={icon.name} size={20} />
       </LinearGradient>
-      <Text style={styles.label} numberOfLines={1}>
-        {label}
-      </Text>
-      {sublabel ? (
-        <Text style={[styles.sublabel, { color: light }]} numberOfLines={1}>
-          {sublabel}
-        </Text>
-      ) : null}
+      <Text style={styles.label}>{label}</Text>
+      <Text style={styles.sublabel}>{sublabel}</Text>
     </Pressable>
   );
 }
 
-const GRADIENT = {
-  primary: gradients.brand,
-  medicine: gradients.medicine,
-  blood: gradients.blood,
-  water: gradients.water,
-  assistant: gradients.assistant,
-};
-
-const LIGHT = {
-  primary: colors.primaryDark,
-  medicine: colors.medicineDark,
-  blood: colors.bloodDark,
-  water: colors.waterDark,
-  assistant: colors.assistantDark,
-};
-
 const styles = StyleSheet.create({
   tile: {
-    flexBasis: '48%',
+    flexBasis: '45%',
+    flexGrow: 1,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
@@ -54,9 +33,13 @@ const styles = StyleSheet.create({
     padding: 16,
     ...shadow.soft,
   },
-  iconWrap: {
-    width: 46,
-    height: 46,
+  pressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.98 }],
+  },
+  icon: {
+    width: 44,
+    height: 44,
     borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -68,7 +51,7 @@ const styles = StyleSheet.create({
   },
   sublabel: {
     marginTop: 2,
-    fontSize: 13,
-    fontFamily: fonts.bold,
+    ...type.caption,
+    color: colors.textSecondary,
   },
 });

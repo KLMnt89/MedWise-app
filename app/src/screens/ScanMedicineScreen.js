@@ -1,193 +1,128 @@
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import ScreenHeader from '../components/ScreenHeader';
-import PhotoCapture from '../components/PhotoCapture';
-import ScanningOverlay from '../components/ScanningOverlay';
-import Card from '../components/Card';
+import { StyleSheet, Text, View } from 'react-native';
 import Badge from '../components/Badge';
-import { PrimaryButton, GhostButton } from '../components/Buttons';
-import { useAsync, withMinDuration } from '../hooks/useAsync';
-import { scanMedicine, markMedicineTaken } from '../api/client';
-import { colors, spacing, type } from '../theme';
+import { PrimaryButton, SecondaryButton } from '../components/Buttons';
+import Card from '../components/Card';
+import MedicineRow from '../components/MedicineRow';
+import Notice from '../components/Notice';
+import PhotoCapture from '../components/PhotoCapture';
+import { Disclaimer, FieldLabel, Input, sourceLabel } from '../components/ScanForm';
+import ScanningOverlay from '../components/ScanningOverlay';
+import Screen from '../components/Screen';
+import ScreenHeader from '../components/ScreenHeader';
+import { scanMedicine } from '../api/client';
+import { useAsync } from '../hooks/useAsync';
+import { usePhotoReading } from '../hooks/usePhotoReading';
+import { colors, type } from '../theme';
 
 export default function ScanMedicineScreen({ onBack }) {
   const [image, setImage] = useState(null);
   const [name, setName] = useState('');
   const [result, setResult] = useState(null);
   const { loading, error, run } = useAsync();
-  const takenState = useAsync();
+  const photoReading = usePhotoReading();
+  const ready = Boolean(image || name.trim());
 
-  const canAnalyze = Boolean(image || name.trim());
+  const submit = async () => {
+    const response = await run(() => scanMedicine({ name: name.trim(), image }));
+    if (response) setResult(response);
+  };
 
-  const analyze = () =>
-    run(async () => {
-      const response = await withMinDuration(scanMedicine({ name: name.trim() || undefined, image }), 2600);
-      setResult(response);
-      return response;
-    });
+  const reset = () => {
+    setResult(null);
+    setImage(null);
+    setName('');
+  };
 
-  const markTaken = () =>
-    takenState.run(async () => {
-      const updated = await markMedicineTaken(result.id);
-      setResult(updated);
-      return updated;
-    });
+  if (result) {
+    return (
+      <Screen>
+        <ScreenHeader title={result.name} subtitle="Added to your medicines" tone="medicine" onBack={onBack} />
+        <Card style={styles.card}>
+          <MedicineRow medicine={result} onChanged={setResult} />
+        </Card>
+        <Card style={styles.card}>
+          <View style={styles.badge}>
+            <Badge label={sourceLabel(result)} />
+          </View>
+          <Row label="What it is for" value={result.purpose} />
+          <Row label="Dose" value={result.dose} />
+          <Row label="How often" value={result.frequency} />
+          <Row label="Taking it" value={result.waterIntakeNote} />
+          {result.explanation ? <Text style={styles.explanation}>{result.explanation}</Text> : null}
+        </Card>
+        <PrimaryButton label="Done" tone="medicine" onPress={onBack} />
+        <SecondaryButton label="Add another medicine" onPress={reset} />
+        <Disclaimer>{result.disclaimer}</Disclaimer>
+      </Screen>
+    );
+  }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.screen}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScanningOverlay visible={loading} imageUri={image?.uri} tone="medicine" />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <ScreenHeader
-          title="Scan Medicine"
-          subtitle="Photo of the label, or type the name"
-          tone="medicine"
-          onBack={onBack}
-        />
-
-        <PhotoCapture
-          image={image}
-          onChange={setImage}
-          tone="medicine"
-          hint="A clear photo of the medicine box or label works best."
-        />
-
-        <Text style={styles.orText}>or type the name</Text>
-        <TextInput
-          value={name}
-          onChangeText={setName}
-          placeholder="e.g. Paracetamol 500mg"
-          placeholderTextColor={colors.textMuted}
-          style={styles.input}
-        />
-
-        {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
-        <PrimaryButton
-          label={loading ? 'Analyzing…' : 'Analyze'}
-          onPress={analyze}
-          disabled={!canAnalyze}
-          loading={loading}
-          tone="medicine"
-        />
-
-        {result ? (
-          <Card style={styles.resultCard}>
-            <View style={styles.resultHeader}>
-              <Text style={styles.resultTitle}>AI Analysis</Text>
-              {result.fallback ? <Badge label="Basic analysis" tone="warning" /> : <Badge label={result.source === 'GEMINI' ? 'Gemini' : 'Exa'} tone="primary" />}
-            </View>
-
-            <Row label="Name" value={result.name} />
-            <Row label="Purpose" value={result.purpose} />
-            <Row label="Dose" value={result.dose} />
-            <Row label="Frequency" value={result.frequency} />
-            <Row label="Water" value={result.waterIntakeNote} />
-
-            {result.explanation ? <Text style={styles.explanation}>{result.explanation}</Text> : null}
-
-            <PrimaryButton
-              label={result.lastTakenAt ? 'Marked as taken ✓' : 'Mark as taken'}
-              onPress={markTaken}
-              disabled={Boolean(result.lastTakenAt)}
-              loading={takenState.loading}
-              tone="success"
-            />
-
-            <Text style={styles.disclaimer}>{result.disclaimer}</Text>
-          </Card>
-        ) : null}
-
-        <View style={styles.footerSpace} />
-      </ScrollView>
-    </KeyboardAvoidingView>
+    <Screen>
+      <ScanningOverlay
+        visible={loading}
+        imageUri={image?.uri}
+        tone="medicine"
+        steps={[image ? 'Reading the label…' : 'Looking up the medicine…', 'Still working, this can take a moment…']}
+      />
+      <ScreenHeader title="Add a medicine" subtitle="Type its name or photograph the label" tone="medicine" onBack={onBack} />
+      <PhotoCapture
+        image={image}
+        onChange={setImage}
+        tone="medicine"
+        available={photoReading}
+        hint="Photograph the box or label with the name in focus."
+      />
+      <FieldLabel>Name</FieldLabel>
+      <Input
+        accessibilityLabel="Medicine name"
+        value={name}
+        onChangeText={setName}
+        placeholder="Paracetamol 500 mg"
+        maxLength={200}
+        // a keyboard must never "fix" the name of a medicine
+        autoCorrect={false}
+        spellCheck={false}
+        returnKeyType="done"
+        onSubmitEditing={() => ready && submit()}
+      />
+      {error ? <Notice tone="error" body={error} /> : null}
+      <PrimaryButton label="Add medicine" onPress={submit} disabled={!ready} loading={loading} tone="medicine" />
+    </Screen>
   );
 }
 
 function Row({ label, value }) {
   if (!value) return null;
   return (
-    <View style={styles.row}>
-      <Text style={styles.rowLabel}>{label}</Text>
-      <Text style={styles.rowValue}>{value}</Text>
+    <View>
+      <Text style={styles.label}>{label}</Text>
+      <Text style={styles.value}>{value}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.background,
+  card: {
+    gap: 14,
   },
-  content: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: 64,
-    paddingBottom: 40,
-    gap: spacing.lg,
+  badge: {
+    flexDirection: 'row',
   },
-  orText: {
-    textAlign: 'center',
+  label: {
     ...type.caption,
     color: colors.textMuted,
   },
-  input: {
-    backgroundColor: colors.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+  value: {
+    marginTop: 2,
     ...type.body,
-    color: colors.textPrimary,
-  },
-  errorText: {
-    color: colors.bloodDark,
-    ...type.caption,
-  },
-  resultCard: {
-    backgroundColor: colors.medicineSoft,
-    gap: 10,
-  },
-  resultHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 4,
-  },
-  resultTitle: {
-    ...type.subtitle,
-    color: colors.medicineDark,
-  },
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  rowLabel: {
-    ...type.caption,
-    color: colors.textSecondary,
-  },
-  rowValue: {
-    flexShrink: 1,
-    textAlign: 'right',
-    ...type.bodyMedium,
+    lineHeight: 22,
     color: colors.textPrimary,
   },
   explanation: {
-    marginTop: 4,
     ...type.body,
+    lineHeight: 22,
     color: colors.textSecondary,
-    lineHeight: 21,
-  },
-  disclaimer: {
-    marginTop: 8,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textMuted,
-  },
-  footerSpace: {
-    height: 40,
   },
 });

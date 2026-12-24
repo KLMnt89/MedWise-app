@@ -9,9 +9,7 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -30,15 +28,17 @@ public class ExaService {
     private final ExaProperties properties;
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
+    private final AiBudget budget;
 
-    public ExaService(ExaProperties properties, RestClient exaRestClient, ObjectMapper objectMapper) {
+    public ExaService(ExaProperties properties, RestClient exaRestClient, ObjectMapper objectMapper, AiBudget budget) {
         this.properties = properties;
         this.restClient = exaRestClient;
         this.objectMapper = objectMapper;
+        this.budget = budget;
     }
 
     /**
-     * Chat reply from Exa: JSON.reply if present, otherwise the raw answer text.
+     * Chat reply from Exa: JSON.reply if present, otherwise the answer when it is plain text.
      */
     public String chatReply(String prompt) {
         String raw = answer(prompt);
@@ -48,11 +48,9 @@ public class ExaService {
         Optional<JsonNode> parsed = parseJsonFromAnswer(objectMapper, raw);
         if (parsed.isPresent()) {
             String reply = parsed.get().path("reply").asText("");
-            if (!reply.isBlank()) {
-                return reply;
-            }
+            return reply; // blank when it answered something else; never show raw JSON
         }
-        return raw;
+        return raw.trim().startsWith("{") || raw.trim().startsWith("[") || raw.trim().startsWith("```") ? "" : raw;
     }
 
     /**
@@ -74,10 +72,13 @@ public class ExaService {
         if (prompt == null || prompt.isBlank()) {
             return "";
         }
+        if (!budget.spend()) {
+            log.warn("Exa skipped: daily AI limit reached");
+            return "";
+        }
         try {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("query", SAFETY + "\n" + prompt.trim() + "\nReply with JSON only. No markdown.");
-            body.put("text", true);
 
             String raw = restClient.post()
                     .uri(properties.baseUrl() + "/answer")
@@ -91,63 +92,29 @@ public class ExaService {
                 return "";
             }
             JsonNode root = objectMapper.readTree(raw);
-            String text = root.path("answer").asText("");
-            if (text.isBlank()) {
-                text = formatResults(root);
-            }
-            return text;
+            return root.path("answer").asText("");
         } catch (Exception ex) {
             log.warn("Exa answer failed: {}", ex.getMessage());
             return "";
         }
     }
 
-    public String searchContext(String userMessage) {
-        if (properties.apiKey() == null || properties.apiKey().isBlank()) {
-            return "";
-        }
-        if (userMessage == null || userMessage.isBlank()) {
-            return "";
-        }
-        try {
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("query", "General public health information (not medical advice): " + userMessage.trim());
-            body.put("type", "auto");
-            body.put("numResults", Math.max(1, Math.min(properties.numResults(), 8)));
-            body.put("contents", Map.of("highlights", true));
-
-            String raw = restClient.post()
-                    .uri(properties.baseUrl() + "/search")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .header("x-api-key", properties.apiKey())
-                    .header("Authorization", "Bearer " + properties.apiKey())
-                    .body(body)
-                    .retrieve()
-                    .body(String.class);
-            if (raw == null || raw.isBlank()) {
-                return "";
-            }
-            return formatResults(objectMapper.readTree(raw));
-        } catch (Exception ex) {
-            log.warn("Exa search failed: {}", ex.getMessage());
-            return "";
-        }
-    }
-
+    /** The JSON object in an answer. Models sometimes wrap it in a list, in markdown or in a sentence. */
     static Optional<JsonNode> parseJsonFromAnswer(ObjectMapper mapper, String answer) {
         String trimmed = stripFences(answer);
-        try {
-            return Optional.of(mapper.readTree(trimmed));
-        } catch (Exception ignored) {
+        return object(mapper, trimmed).or(() -> {
             int start = trimmed.indexOf('{');
             int end = trimmed.lastIndexOf('}');
-            if (start >= 0 && end > start) {
-                try {
-                    return Optional.of(mapper.readTree(trimmed.substring(start, end + 1)));
-                } catch (Exception ignoredAgain) {
-                    return Optional.empty();
-                }
-            }
+            return start >= 0 && end > start ? object(mapper, trimmed.substring(start, end + 1)) : Optional.empty();
+        });
+    }
+
+    private static Optional<JsonNode> object(ObjectMapper mapper, String text) {
+        try {
+            JsonNode node = mapper.readTree(text);
+            JsonNode found = node.isArray() && node.size() == 1 ? node.get(0) : node;
+            return found.isObject() ? Optional.of(found) : Optional.empty();
+        } catch (Exception ignored) {
             return Optional.empty();
         }
     }
@@ -162,42 +129,5 @@ public class ExaService {
             }
         }
         return trimmed;
-    }
-
-    static String formatResults(JsonNode root) {
-        JsonNode results = root.path("results");
-        if (!results.isArray() || results.isEmpty()) {
-            return "";
-        }
-        List<String> lines = new ArrayList<>();
-        int i = 0;
-        for (JsonNode item : results) {
-            if (i++ >= 5) {
-                break;
-            }
-            String title = item.path("title").asText("");
-            String url = item.path("url").asText("");
-            String snippet = firstSnippet(item);
-            if (title.isBlank() && snippet.isBlank()) {
-                continue;
-            }
-            lines.add("- " + title + " (" + url + "): " + snippet);
-        }
-        if (lines.isEmpty()) {
-            return "";
-        }
-        return String.join("\n", lines);
-    }
-
-    private static String firstSnippet(JsonNode item) {
-        JsonNode highlights = item.path("highlights");
-        if (highlights.isArray() && !highlights.isEmpty()) {
-            return highlights.get(0).asText("");
-        }
-        String text = item.path("text").asText("");
-        if (text.length() > 400) {
-            return text.substring(0, 400) + "…";
-        }
-        return text;
     }
 }

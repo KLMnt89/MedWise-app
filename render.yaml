@@ -9,3 +9,7 @@ services:
         sync: false
       - key: EXA_API_KEY
         sync: false
+      # The header in which the host puts the visitor's real address; turns on the AI limit per address.
+      # Check first that a visitor cannot fake it (see README).
+      - key: CLIENT_ADDRESS_HEADER
+        sync: false

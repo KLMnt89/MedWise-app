@@ -23,17 +23,24 @@ public class ApiCatalogController {
         body.put("service", "healthos");
         body.put("disclaimer", properties.disclaimer());
         body.put("endpoints", List.of(
-                endpoint("GET", "/api/health", "Liveness. Includes whether EXA_API_KEY is set."),
-                endpoint("GET", "/api/dashboard", "Health score and today's medicine/blood/water summary."),
-                endpoint("POST", "/api/medicine/scan", "Multipart: name and/or image. Image-only uses local rules."),
-                endpoint("POST", "/api/medicine/{id}/taken", "Mark a medicine as taken."),
-                endpoint("GET", "/api/medicine", "Medicine history for the default user."),
-                endpoint("POST", "/api/blood/scan", "Multipart: values JSON string and/or image. Image-only uses local rules."),
+                endpoint("GET", "/api/health", "Liveness, and which AI providers are configured."),
+                endpoint("GET", "/api/dashboard", "Score with its reasons, next step, medicines, latest blood and water."),
+                endpoint("POST", "/api/medicine/scan", "Multipart: name and/or image."),
+                endpoint("POST", "/api/medicine/{id}/taken", "Log a dose."),
+                endpoint("DELETE", "/api/medicine/{id}/taken", "Undo the latest dose."),
+                endpoint("GET", "/api/medicine", "Medicines with the doses of the last 30 days."),
+                endpoint("DELETE", "/api/medicine/{id}", "Delete a medicine and its doses."),
+                endpoint("POST", "/api/blood/scan", "Multipart: image and/or values, for example {\"glucose\": {\"value\": 7.2, \"unit\": \"mmol/L\"}}."),
                 endpoint("GET", "/api/blood", "Blood report history."),
-                endpoint("POST", "/api/water/check", "JSON ph/tds/chlorine (Exa), or a photo (vision AI says what it thinks about the water)."),
+                endpoint("DELETE", "/api/blood/{id}", "Delete a blood report."),
+                endpoint("POST", "/api/water/check", "JSON with any of ph, tds, chlorine; or multipart with a photo."),
                 endpoint("GET", "/api/water", "Water check history."),
-                endpoint("POST", "/api/chat", "JSON: {\"message\":\"...\"}. Uses Exa, then local fallback."),
-                endpoint("GET", "/api/chat", "Chat history (same as GET /api/chat/history).")
+                endpoint("DELETE", "/api/water/{id}", "Delete a water check."),
+                endpoint("POST", "/api/chat", "JSON: {\"message\":\"...\"}. Exa, then Gemini, then an answer built from the log."),
+                endpoint("GET", "/api/chat", "Chat history (same as GET /api/chat/history)."),
+                endpoint("DELETE", "/api/chat", "Clear the chat."),
+                endpoint("POST", "/api/me/sample-data", "Fill an empty account with sample data."),
+                endpoint("DELETE", "/api/me", "Delete everything stored for this device.")
         ));
         return body;
     }
