@@ -1,6 +1,7 @@
 package com.healthos.healthos.dto;
 
 import java.time.Instant;
+import java.util.List;
 
 public record MedicineResponse(
         Long id,
@@ -13,6 +14,7 @@ public record MedicineResponse(
         String source,
         boolean fallback,
         Instant lastTakenAt,
+        List<Instant> recentDoses,
         Instant createdAt,
         String disclaimer
 ) {

@@ -1,111 +1,133 @@
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import Constants from 'expo-constants';
+import Badge from '../components/Badge';
+import { SecondaryButton } from '../components/Buttons';
 import Card from '../components/Card';
 import Logo from '../components/Logo';
-import { colors, spacing, type } from '../theme';
-import { API_BASE_URL } from '../api/client';
+import Notice from '../components/Notice';
+import Screen from '../components/Screen';
+import Section from '../components/Section';
+import { API_BASE_URL, deleteEverything, getHealth } from '../api/client';
+import { useLoad } from '../hooks/useLoad';
+import { confirm } from '../utils/confirm';
+import { colors, type } from '../theme';
 
-export default function ProfileScreen() {
+export default function ProfileScreen({ onOpen }) {
+  const { data: health, error, loading, refresh, refreshing } = useLoad(getHealth);
+  const [message, setMessage] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const removeAll = async () => {
+    const sure = await confirm(
+      'Delete all your data?',
+      'Every medicine, dose, blood report, water check and chat message is deleted from the server. This cannot be undone.',
+      'Delete everything'
+    );
+    if (!sure) return;
+    setDeleting(true);
+    try {
+      await deleteEverything();
+      setMessage({ tone: 'info', body: 'All your data has been deleted.' });
+    } catch (err) {
+      setMessage({ tone: 'error', body: err.message });
+    }
+    setDeleting(false);
+  };
+
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <Screen tabBar refreshing={refreshing} onRefresh={refresh}>
       <View style={styles.header}>
-        <Logo size={64} />
-        <Text style={styles.title}>HealthOS</Text>
-        <Text style={styles.tagline}>One AI. Every health signal. One clear next step.</Text>
+        <Logo size={56} />
+        <Text accessibilityRole="header" aria-level={1} style={styles.title}>
+          HealthOS
+        </Text>
+        <Text style={styles.body}>One clear next step from everything you log.</Text>
       </View>
 
-      <Card style={styles.card}>
-        <Text style={styles.cardLabel}>Connection</Text>
-        <Text style={styles.cardValue}>{API_BASE_URL}</Text>
-        <Text style={styles.cardHint}>Set EXPO_PUBLIC_API_URL to point this app at a different backend.</Text>
-      </Card>
+      <Section title="Your data">
+        <Card style={styles.card}>
+          <Text style={styles.body}>
+            There is no account. This device has its own private key, and your records are only reachable with it. If you remove the
+            app or clear the browser&apos;s data, you lose access to them.
+          </Text>
+          <Text style={styles.body}>
+            When AI is on, what you enter and your recent log are sent to the AI provider to answer you.
+          </Text>
+          <SecondaryButton label="Prepare summary for a clinician" onPress={() => onOpen('summary')} />
+          <SecondaryButton label={deleting ? 'Deleting…' : 'Delete all my data'} onPress={removeAll} disabled={deleting} danger />
+          {message ? <Notice tone={message.tone} body={message.body} /> : null}
+        </Card>
+      </Section>
 
-      <Card style={styles.card}>
-        <Text style={styles.cardLabel}>About</Text>
-        <Text style={styles.cardBody}>
-          HealthOS scans a medicine, a blood test, or a glass of water and turns it into one clear,
-          personalized next step — with Exa for lookup and a local fallback if AI is unavailable.
-        </Text>
-      </Card>
+      <Section title="Server">
+        <Card style={styles.card}>
+          <Status label="Connection" on={Boolean(health) && !error} text={loading ? 'Checking' : error ? 'Offline' : 'Connected'} />
+          {health ? (
+            <>
+              <Status label="AI answers" on={health.exaConfigured || health.photoReadingConfigured} />
+              <Status label="Photo reading" on={health.photoReadingConfigured} />
+            </>
+          ) : null}
+          {error ? <Notice tone="error" body={error} actionLabel="Try again" onAction={refresh} /> : null}
+          <Text style={styles.small}>{API_BASE_URL}</Text>
+        </Card>
+      </Section>
 
-      <Card style={styles.disclaimerCard}>
-        <Text style={styles.disclaimerTitle}>⚠️ Medical disclaimer</Text>
-        <Text style={styles.disclaimerBody}>
-          HealthOS provides general health information and is not a substitute for professional medical
-          advice. Do not use this app to diagnose a condition, change prescribed treatment, or make
-          emergency medical decisions. Consult a qualified doctor or pharmacist for advice specific to
-          your situation.
-        </Text>
-      </Card>
+      <Section title="Medical disclaimer">
+        <Card>
+          <Text style={styles.body}>
+            HealthOS gives general health information and is not a substitute for professional medical advice. Do not use it to
+            diagnose a condition, change prescribed treatment or make emergency decisions. Ask a doctor or pharmacist about your
+            situation.
+          </Text>
+        </Card>
+      </Section>
+      <Text style={[styles.small, styles.version]}>Version {Constants.expoConfig?.version}</Text>
+    </Screen>
+  );
+}
 
-      <Text style={styles.version}>HealthOS · v1.0.0</Text>
-    </ScrollView>
+function Status({ label, on, text = on ? 'On' : 'Not set up' }) {
+  return (
+    <View style={styles.status}>
+      <Text style={styles.statusLabel}>{label}</Text>
+      <Badge label={text} tone={on ? 'success' : 'neutral'} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  content: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: 64,
-    paddingBottom: 140,
-    gap: spacing.lg,
-  },
   header: {
     alignItems: 'center',
-    marginBottom: spacing.md,
-    gap: 12,
+    gap: 8,
   },
   title: {
     ...type.display,
     color: colors.textPrimary,
   },
-  tagline: {
-    marginTop: 6,
-    textAlign: 'center',
-    ...type.body,
-    color: colors.textSecondary,
-    paddingHorizontal: 20,
-  },
   card: {
-    gap: 6,
+    gap: 14,
   },
-  cardLabel: {
-    ...type.label,
-    color: colors.textMuted,
-  },
-  cardValue: {
-    ...type.subtitle,
-    color: colors.textPrimary,
-  },
-  cardHint: {
-    ...type.caption,
-    color: colors.textSecondary,
-  },
-  cardBody: {
+  body: {
     ...type.body,
-    color: colors.textPrimary,
-    lineHeight: 21,
-  },
-  disclaimerCard: {
-    backgroundColor: colors.warningSoft,
-    gap: 6,
-  },
-  disclaimerTitle: {
-    ...type.bodyMedium,
-    color: colors.warningDark,
-  },
-  disclaimerBody: {
-    ...type.caption,
+    lineHeight: 22,
     color: colors.textSecondary,
-    lineHeight: 18,
+  },
+  status: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  statusLabel: {
+    ...type.bodyMedium,
+    color: colors.textPrimary,
+  },
+  small: {
+    ...type.caption,
+    color: colors.textMuted,
   },
   version: {
     textAlign: 'center',
-    ...type.caption,
-    color: colors.textMuted,
-    marginTop: spacing.md,
   },
 });

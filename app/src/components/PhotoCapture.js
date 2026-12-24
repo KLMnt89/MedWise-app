@@ -1,41 +1,31 @@
 import { useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, radii, type } from '../theme';
+import { Image, StyleSheet, Text, View } from 'react-native';
+import Icon from './Icon';
+import Notice from './Notice';
+import { SecondaryButton } from './Buttons';
+import { colors, radii, spacing, tones, type } from '../theme';
 
-const SOFT = {
-  primary: colors.primarySoft,
-  medicine: colors.medicineSoft,
-  blood: colors.bloodSoft,
-  water: colors.waterSoft,
-};
-const DARK = {
-  primary: colors.primaryDark,
-  medicine: colors.medicineDark,
-  blood: colors.bloodDark,
-  water: colors.waterDark,
-};
+// No cropping step: on iOS it forces a square, which cuts values off a full-page report.
+const OPTIONS = { mediaTypes: ['images'], quality: 0.7 };
 
-export default function PhotoCapture({ image, onChange, tone = 'primary', hint }) {
+/** `available` is false when the server has no key for reading photos. */
+export default function PhotoCapture({ image, onChange, tone, hint, available }) {
   const [busy, setBusy] = useState(false);
-  const soft = SOFT[tone] || colors.primarySoft;
-  const dark = DARK[tone] || colors.primaryDark;
+  const [error, setError] = useState(null);
 
   const pick = async (fromCamera) => {
+    setBusy(true);
+    setError(null);
     try {
-      setBusy(true);
-      const permission = fromCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) return;
-
-      const result = fromCamera
-        ? await ImagePicker.launchCameraAsync({ quality: 0.7, allowsEditing: true })
-        : await ImagePicker.launchImageLibraryAsync({ quality: 0.7, allowsEditing: true });
-
-      if (!result.canceled && result.assets?.[0]) {
-        onChange(result.assets[0]);
+      if (fromCamera && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
+        setError('HealthOS has no access to the camera. Allow it in your settings, or choose a photo instead.');
+        return;
       }
+      const result = await (fromCamera ? ImagePicker.launchCameraAsync(OPTIONS) : ImagePicker.launchImageLibraryAsync(OPTIONS));
+      if (!result.canceled && result.assets?.[0]) onChange(result.assets[0]);
+    } catch {
+      setError('Could not open the photo. Try another one, or type the details instead.');
     } finally {
       setBusy(false);
     }
@@ -43,102 +33,64 @@ export default function PhotoCapture({ image, onChange, tone = 'primary', hint }
 
   if (image) {
     return (
-      <View style={styles.previewWrap}>
-        <Image source={{ uri: image.uri }} style={styles.preview} />
-        <Pressable
-          onPress={() => onChange(null)}
-          style={[styles.retakeBtn, { backgroundColor: colors.surface }]}
-        >
-          <Text style={[styles.retakeText, { color: dark }]}>Retake photo</Text>
-        </Pressable>
+      <View style={styles.preview}>
+        <Image source={{ uri: image.uri }} style={styles.image} resizeMode="contain" accessibilityLabel="Your photo" />
+        <SecondaryButton label="Remove photo" onPress={() => onChange(null)} />
       </View>
     );
   }
 
+  // after the preview, so a photo picked before the server answered can still be removed
+  if (!available) {
+    return <Notice body="This server is not set up to read photos yet. Type the details below instead." />;
+  }
+
   return (
-    <View style={[styles.dropzone, { borderColor: soft, backgroundColor: soft + '55' }]}>
-      <Text style={styles.dropIcon}>📷</Text>
-      <Text style={styles.dropTitle}>Add a photo</Text>
-      {hint ? <Text style={styles.dropHint}>{hint}</Text> : null}
-      <View style={styles.dropActions}>
-        <Pressable
-          disabled={busy}
-          onPress={() => pick(true)}
-          style={[styles.dropButton, { backgroundColor: dark }]}
-        >
-          <Text style={styles.dropButtonText}>Take photo</Text>
-        </Pressable>
-        <Pressable
-          disabled={busy}
-          onPress={() => pick(false)}
-          style={[styles.dropButton, styles.dropButtonGhost, { borderColor: dark }]}
-        >
-          <Text style={[styles.dropButtonText, { color: dark }]}>Choose from library</Text>
-        </Pressable>
+    <View style={[styles.dropzone, { borderColor: tones[tone].text, backgroundColor: colors.surfaceMuted }]}>
+      <Icon name="camera" size={26} color={tones[tone].text} />
+      <Text style={styles.hint}>{hint}</Text>
+      <View style={styles.actions}>
+        <View style={styles.action}>
+          <SecondaryButton label="Take photo" onPress={() => pick(true)} disabled={busy} />
+        </View>
+        <View style={styles.action}>
+          <SecondaryButton label="Choose photo" onPress={() => pick(false)} disabled={busy} />
+        </View>
       </View>
+      {error ? <Notice tone="error" body={error} /> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   dropzone: {
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderStyle: 'dashed',
     borderRadius: radii.lg,
-    padding: 20,
+    padding: spacing.xl,
     alignItems: 'center',
+    gap: spacing.md,
   },
-  dropIcon: {
-    fontSize: 28,
-    marginBottom: 6,
-  },
-  dropTitle: {
-    ...type.subtitle,
-    color: colors.textPrimary,
-  },
-  dropHint: {
-    marginTop: 4,
-    ...type.caption,
+  hint: {
+    ...type.body,
     color: colors.textSecondary,
     textAlign: 'center',
   },
-  dropActions: {
-    marginTop: 16,
-    width: '100%',
+  actions: {
+    flexDirection: 'row',
     gap: 10,
+    alignSelf: 'stretch',
   },
-  dropButton: {
-    paddingVertical: 12,
-    borderRadius: radii.md,
-    alignItems: 'center',
-  },
-  dropButtonGhost: {
-    backgroundColor: 'transparent',
-    borderWidth: 1.5,
-  },
-  dropButtonText: {
-    ...type.bodyMedium,
-    color: colors.textOnPrimary,
-  },
-  previewWrap: {
-    borderRadius: radii.lg,
-    overflow: 'hidden',
+  action: {
+    flex: 1,
   },
   preview: {
+    gap: 10,
+  },
+  image: {
     width: '100%',
-    height: 220,
+    height: 240,
     borderRadius: radii.lg,
-  },
-  retakeBtn: {
-    position: 'absolute',
-    right: 10,
-    bottom: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: radii.pill,
-  },
-  retakeText: {
-    ...type.caption,
-    fontWeight: '700',
+    backgroundColor: colors.backgroundElevated,
   },
 });

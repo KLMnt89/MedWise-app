@@ -21,10 +21,8 @@ stop_pidfile() {
 stop_pidfile .backend.pid
 stop_pidfile .app.pid
 
-# Catch leftovers even if start.sh was not used
-pkill -f "spring-boot:run" 2>/dev/null || true
-pkill -f "com.healthos.healthos.HealthosApplication" 2>/dev/null || true
-pkill -f "expo start" 2>/dev/null || true
-pkill -f "metro" 2>/dev/null || true
+# Catch child processes and leftovers, but only the ones that run from this folder
+pkill -f "$ROOT/target/classes" 2>/dev/null || true
+pkill -f "$ROOT/app/node_modules" 2>/dev/null || true
 
 echo "Stopped HealthOS processes."

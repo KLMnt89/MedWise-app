@@ -1,404 +1,292 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Card from '../components/Card';
+import { useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Badge from '../components/Badge';
+import { IconButton, SecondaryButton, TextButton } from '../components/Buttons';
+import Card from '../components/Card';
 import HealthGraph from '../components/HealthGraph';
 import Icon from '../components/Icon';
-import { GhostButton } from '../components/Buttons';
-import { CATEGORY_ICON } from '../constants/icons';
-import { colors, fonts, spacing, type } from '../theme';
-import { flaggedCount, getDashboard, listBloodScans, listMedicines, listWaterChecks } from '../api/client';
+import MarkerRow from '../components/MarkerRow';
+import MedicineRow from '../components/MedicineRow';
+import Notice from '../components/Notice';
+import Screen from '../components/Screen';
+import ScreenHeader from '../components/ScreenHeader';
+import Section from '../components/Section';
+import TrendChart from '../components/TrendChart';
+import { deleteBloodScan, deleteWaterCheck, getDashboard, listBloodScans, listWaterChecks } from '../api/client';
+import { useLoad } from '../hooks/useLoad';
+import { confirm } from '../utils/confirm';
+import { formatDate, formatDay, formatTime } from '../utils/dates';
+import { reportBadge, markerTrends } from '../utils/labValues';
+import { doseStatus, dosesToday, lowerFirst } from '../utils/medicines';
+import { readingsLabel, verdictBadge } from '../utils/water';
+import { colors, radii, tones, type } from '../theme';
 
-function formatDate(value) {
-  if (!value) return '';
-  try {
-    return new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  } catch {
-    return '';
-  }
+const PREVIEW = 5;
+
+async function loadHistory() {
+  const [dashboard, bloodScans, waterChecks] = await Promise.all([getDashboard(), listBloodScans(), listWaterChecks()]);
+  return { dashboard, medicines: dashboard.medicines, bloodScans, waterChecks };
 }
 
-function formatTime(value) {
-  if (!value) return '';
-  try {
-    return new Date(value).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return '';
-  }
+export default function HistoryScreen({ onOpen }) {
+  const { data, setData, error, loading, reload, refresh, refreshing } = useLoad(loadHistory);
+  const [deleteError, setDeleteError] = useState(null);
+  const trends = useMemo(() => markerTrends(data?.bloodScans ?? []), [data]);
+
+  const remove = async (what, task) => {
+    if (!(await confirm(`Delete this ${what}?`, 'This cannot be undone.'))) return;
+    setDeleteError(null);
+    try {
+      await task();
+      await reload();
+    } catch (err) {
+      setDeleteError(err.message);
+    }
+  };
+
+  const onMedicineChanged = (updated) => {
+    if (!updated) {
+      reload();
+      return;
+    }
+    setData((current) => ({
+      ...current,
+      medicines: current.medicines.map((medicine) => (medicine.id === updated.id ? updated : medicine)),
+    }));
+  };
+
+  return (
+    <Screen tabBar refreshing={refreshing} onRefresh={refresh}>
+      <ScreenHeader title="History" subtitle="Everything you logged, newest first" />
+      {loading ? <ActivityIndicator color={colors.primaryDark} style={styles.loading} accessibilityLabel="Loading" /> : null}
+      {error ? <Notice tone="error" title="Can't load your history" body={error} actionLabel="Try again" onAction={refresh} /> : null}
+      {deleteError ? <Notice tone="error" body={deleteError} /> : null}
+
+      {data && !data.dashboard.hasData ? (
+        <Card style={styles.empty}>
+          <Text style={styles.emptyTitle}>Nothing logged yet</Text>
+          <Text style={styles.body}>Medicines, blood reports and water checks appear here once you add them.</Text>
+          <SecondaryButton label="Add a medicine" onPress={() => onOpen('medicine')} />
+          <SecondaryButton label="Add a blood report" onPress={() => onOpen('blood')} />
+        </Card>
+      ) : null}
+
+      {data?.dashboard.hasData ? (
+        <>
+          <SecondaryButton label="Prepare summary for a clinician" onPress={() => onOpen('summary')} />
+
+          <Section title="At a glance">
+            <Card>
+              <HealthGraph score={data.dashboard.healthScore} nodes={graphNodes(data)} size={220} />
+            </Card>
+          </Section>
+
+          {trends.length ? (
+            <Section title="Blood trends">
+              {trends.map((trend) => (
+                <TrendChart key={trend.key} trend={trend} />
+              ))}
+            </Section>
+          ) : null}
+
+          <Section title="Medicines" action={<TextButton label="Add" accessibilityLabel="Add a medicine" onPress={() => onOpen('medicine')} />}>
+            <Card style={styles.list}>
+              {data.medicines.length ? (
+                data.medicines.map((medicine) => (
+                  <MedicineRow key={medicine.id} medicine={medicine} onChanged={onMedicineChanged} canDelete />
+                ))
+              ) : (
+                <Text style={styles.body}>No medicines yet.</Text>
+              )}
+            </Card>
+          </Section>
+
+          <Section title="Blood reports" action={<TextButton label="Add" accessibilityLabel="Add a blood report" onPress={() => onOpen('blood')} />}>
+            <ExpandableList
+              items={data.bloodScans}
+              empty="No blood reports yet."
+              render={(report) => (
+                <BloodReport
+                  key={report.id}
+                  report={report}
+                  onDelete={() => remove('blood report', () => deleteBloodScan(report.id))}
+                />
+              )}
+            />
+          </Section>
+
+          <Section title="Water checks" action={<TextButton label="Add" accessibilityLabel="Add a water check" onPress={() => onOpen('water')} />}>
+            <ExpandableList
+              items={data.waterChecks}
+              empty="No water checks yet."
+              render={(check) => (
+                <WaterCheck
+                  key={check.id}
+                  check={check}
+                  onDelete={() => remove('water check', () => deleteWaterCheck(check.id))}
+                />
+              )}
+            />
+          </Section>
+        </>
+      ) : null}
+    </Screen>
+  );
 }
 
-export default function HistoryScreen({ onOpenChat }) {
-  const [dashboard, setDashboard] = useState(null);
-  const [medicines, setMedicines] = useState([]);
-  const [bloodScans, setBloodScans] = useState([]);
-  const [waterChecks, setWaterChecks] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+function graphNodes({ medicines, bloodScans, waterChecks, dashboard }) {
+  const takenToday = medicines.filter((medicine) => dosesToday(medicine).length).length;
+  const blood = bloodScans[0];
+  const water = waterChecks[0];
+  return [
+    {
+      key: 'medicine',
+      label: 'Medicines',
+      tone: 'medicine',
+      summary: medicines.length
+        ? `${takenToday} of ${medicines.length} logged today. ${medicines[0].name}: ${lowerFirst(doseStatus(medicines[0]))}.`
+        : 'No medicines yet.',
+    },
+    { key: 'blood', label: 'Blood', tone: 'blood', summary: blood ? blood.summary : 'No blood reports yet.' },
+    {
+      key: 'water',
+      label: 'Water',
+      tone: 'water',
+      summary: water ? `${verdictBadge(water.verdict).label}: ${readingsLabel(water)}.` : 'No water checks yet.',
+    },
+    { key: 'assistant', label: 'Next step', tone: 'assistant', summary: `${dashboard.nextStep.title}. ${dashboard.nextStep.body}` },
+  ];
+}
 
-  const load = useCallback(async () => {
-    const [dash, meds, blood, water] = await Promise.allSettled([
-      getDashboard(),
-      listMedicines(),
-      listBloodScans(),
-      listWaterChecks(),
-    ]);
-    if (dash.status === 'fulfilled') setDashboard(dash.value);
-    if (meds.status === 'fulfilled') setMedicines(meds.value);
-    if (blood.status === 'fulfilled') setBloodScans(blood.value);
-    if (water.status === 'fulfilled') setWaterChecks(water.value);
-  }, []);
-
-  useEffect(() => {
-    load().finally(() => setLoading(false));
-  }, [load]);
-
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await load();
-    setRefreshing(false);
-  }, [load]);
-
-  const graphNodes = useMemo(() => {
-    const medsTaken = medicines.filter((m) => m.lastTakenAt).length;
-    const latestBlood = bloodScans[0];
-    const latestWater = waterChecks[0];
-    return [
-      {
-        key: 'medicine',
-        label: 'Medicine',
-        tone: 'medicine',
-        summary:
-          medicines.length === 0
-            ? 'No medicines scanned yet.'
-            : `${medsTaken}/${medicines.length} taken today. Most recent: ${medicines[0]?.name}.`,
-      },
-      {
-        key: 'blood',
-        label: 'Blood',
-        tone: 'blood',
-        summary: latestBlood
-          ? `${flaggedCount(latestBlood)} value(s) flagged. ${latestBlood.summary || ''}`.trim()
-          : 'No blood reports scanned yet.',
-      },
-      {
-        key: 'water',
-        label: 'Water',
-        tone: 'water',
-        summary: latestWater
-          ? `${latestWater.verdict || 'Checked'} · pH ${latestWater.ph ?? '–'}, TDS ${latestWater.tds ?? '–'}.`
-          : 'No water checks logged yet.',
-      },
-      {
-        key: 'assistant',
-        label: 'AI Insights',
-        tone: 'assistant',
-        summary:
-          dashboard?.healthScoreNote ||
-          'Ask the Health Assistant to connect the dots across your medicines, blood work, and water checks.',
-      },
-    ];
-  }, [medicines, bloodScans, waterChecks, dashboard]);
-
-  const timeline = useMemo(() => {
-    const events = [];
-    medicines.forEach((m) => {
-      if (m.lastTakenAt) {
-        events.push({ id: `med-${m.id}`, time: m.lastTakenAt, title: `${m.name} taken`, tone: 'medicine' });
-      }
-    });
-    bloodScans.forEach((b) => {
-      events.push({ id: `blood-${b.id}`, time: b.createdAt, title: 'Blood report analyzed', tone: 'blood' });
-    });
-    waterChecks.forEach((w) => {
-      events.push({
-        id: `water-${w.id}`,
-        time: w.createdAt,
-        title: `Water check · ${w.verdict || 'Checked'}`,
-        tone: 'water',
-      });
-    });
-    return events.sort((a, b) => new Date(b.time) - new Date(a.time)).slice(0, 8);
-  }, [medicines, bloodScans, waterChecks]);
-
-  if (loading) {
+function ExpandableList({ items, empty, render }) {
+  const [all, setAll] = useState(false);
+  if (!items.length) {
     return (
-      <View style={styles.loading}>
-        <ActivityIndicator color={colors.primary} />
-      </View>
+      <Card>
+        <Text style={styles.body}>{empty}</Text>
+      </Card>
     );
   }
-
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
-    >
-      <Text style={styles.pageTitle}>Your Health Dashboard</Text>
-      <Text style={styles.pageSubtitle}>Every signal, connected in one picture</Text>
+    <>
+      {(all ? items : items.slice(0, PREVIEW)).map(render)}
+      {items.length > PREVIEW && !all ? <SecondaryButton label={`Show all ${items.length}`} onPress={() => setAll(true)} /> : null}
+    </>
+  );
+}
 
-      <Section title="Health Graph" emoji="🕸️">
-        <View style={styles.graphCard}>
-          <HealthGraph score={dashboard?.healthScore ?? 0} nodes={graphNodes} size={260} />
+function Entry({ title, detail, badge, tone, onDelete, deleteLabel, children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={styles.entry}>
+      <Pressable
+        accessibilityRole="button"
+        aria-expanded={open}
+        onPress={() => setOpen(!open)}
+        style={({ pressed }) => [styles.entryHead, { opacity: pressed ? 0.7 : 1 }]}
+      >
+        <View style={styles.entryText}>
+          <Text style={styles.entryTitle}>{title}</Text>
+          <Text style={styles.entryDetail}>{detail}</Text>
         </View>
-      </Section>
-
-      <Section title="Today's timeline" emoji="🕐">
-        {timeline.length === 0 ? (
-          <EmptyRow text="Nothing logged yet — scan a medicine, blood report, or water sample." />
-        ) : (
-          timeline.map((event, index) => (
-            <View key={event.id} style={styles.timelineRow}>
-              <View style={styles.timelineRail}>
-                <View style={styles.timelineDot} />
-                {index < timeline.length - 1 ? <View style={styles.timelineLine} /> : null}
-              </View>
-              <View style={styles.timelineContent}>
-                <Text style={styles.timelineTime}>{formatTime(event.time)}</Text>
-                <Text style={styles.timelineTitle}>
-                  {event.emoji} {event.title}
-                </Text>
-              </View>
-            </View>
-          ))
-        )}
-      </Section>
-
-      <Section title="Medicine tracking" emoji="💊">
-        {medicines.length === 0 ? (
-          <EmptyRow text="No medicines scanned yet." />
-        ) : (
-          medicines.slice(0, 6).map((med) => (
-            <ListRow
-              key={med.id}
-              title={med.name}
-              subtitle={med.frequency || med.dose}
-              right={
-                <Badge label={med.lastTakenAt ? 'Taken today' : 'Pending'} tone={med.lastTakenAt ? 'success' : 'neutral'} />
-              }
-            />
-          ))
-        )}
-      </Section>
-
-      <Section title="Blood results history" emoji="🩸">
-        {bloodScans.length === 0 ? (
-          <EmptyRow text="No blood reports scanned yet." />
-        ) : (
-          bloodScans.slice(0, 6).map((scan) => (
-            <ListRow
-              key={scan.id}
-              title={scan.summary || 'Blood report'}
-              subtitle={formatDate(scan.createdAt)}
-              right={<Badge label={`${flaggedCount(scan)} flagged`} tone={flaggedCount(scan) ? 'danger' : 'success'} />}
-            />
-          ))
-        )}
-      </Section>
-
-      <Section title="Water quality log" emoji="💧">
-        {waterChecks.length === 0 ? (
-          <EmptyRow text="No water checks logged yet." />
-        ) : (
-          waterChecks.slice(0, 6).map((check) => (
-            <ListRow
-              key={check.id}
-              title={`pH ${check.ph ?? '–'} · TDS ${check.tds ?? '–'}`}
-              subtitle={formatDate(check.createdAt)}
-              right={<Badge label={check.verdict || 'Checked'} tone={(check.verdict || '').toLowerCase().includes('safe') ? 'success' : 'warning'} />}
-            />
-          ))
-        )}
-      </Section>
-
-      <Section title="Activity & vitals" emoji="⌚">
-        <Card muted style={styles.connectCard}>
-          <Text style={styles.connectTitle}>Connect Apple Health or Google Fit</Text>
-          <Text style={styles.connectBody}>
-            Bring in steps, heart rate, and sleep so the AI assistant can correlate them with your medicines and labs.
-          </Text>
-          <GhostButton label="Coming soon" tone="primary" onPress={() => {}} />
-        </Card>
-      </Section>
-
-      <Section title="Ask the assistant" emoji="✨">
-        <Card style={styles.insightCard}>
-          <Text style={styles.insightBody}>
-            Tap a node on the Health Graph above, or open the assistant to connect the dots yourself.
-          </Text>
-          <GhostButton label="Open Health Assistant →" tone="assistant" onPress={onOpenChat} />
-        </Card>
-      </Section>
-
-      <View style={styles.footerSpace} />
-    </ScrollView>
-  );
-}
-
-function Section({ title, emoji, children }) {
-  return (
-    <View style={styles.section}>
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionEmoji}>{emoji}</Text>
-        <Text style={styles.sectionTitle}>{title}</Text>
-      </View>
-      <Card style={styles.sectionCard}>{children}</Card>
+        <Badge label={badge.label} tone={badge.tone} />
+        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={18} color={tones[tone].text} />
+      </Pressable>
+      {open ? (
+        <View style={styles.entryBody}>
+          {children}
+          <View style={styles.entryActions}>
+            <IconButton icon="trash-2" label={deleteLabel} onPress={onDelete} />
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
 
-function ListRow({ title, subtitle, right }) {
+function BloodReport({ report, onDelete }) {
+  const count = report.flaggedValues.length;
   return (
-    <View style={styles.listRow}>
-      <View style={styles.listRowText}>
-        <Text style={styles.listRowTitle} numberOfLines={1}>
-          {title}
-        </Text>
-        {subtitle ? (
-          <Text style={styles.listRowSubtitle} numberOfLines={1}>
-            {subtitle}
-          </Text>
-        ) : null}
-      </View>
-      {right}
-    </View>
+    <Entry
+      title={formatDay(report.createdAt)}
+      detail={`${count} ${count === 1 ? 'value' : 'values'}`}
+      badge={reportBadge(report)}
+      tone="blood"
+      onDelete={onDelete}
+      deleteLabel={`Delete blood report from ${formatDate(report.createdAt)}`}
+    >
+      <Text style={styles.body}>{report.summary}</Text>
+      {report.flaggedValues.map((marker, index) => (
+        <MarkerRow key={`${marker.name}-${index}`} marker={marker} />
+      ))}
+    </Entry>
   );
 }
 
-function EmptyRow({ text }) {
-  return <Text style={styles.emptyRow}>{text}</Text>;
+function WaterCheck({ check, onDelete }) {
+  return (
+    <Entry
+      title={`${formatDay(check.createdAt)}, ${formatTime(check.createdAt)}`}
+      detail={readingsLabel(check)}
+      badge={verdictBadge(check.verdict)}
+      tone="water"
+      onDelete={onDelete}
+      deleteLabel={`Delete water check from ${formatDate(check.createdAt)}`}
+    >
+      <Text style={styles.body}>{check.explanation}</Text>
+    </Entry>
+  );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
   loading: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.background,
+    paddingVertical: 80,
   },
-  content: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: 64,
-    paddingBottom: 140,
+  empty: {
+    gap: 12,
   },
-  pageTitle: {
-    ...type.display,
+  emptyTitle: {
+    ...type.title,
     color: colors.textPrimary,
   },
-  pageSubtitle: {
-    marginTop: 4,
+  body: {
     ...type.body,
+    lineHeight: 22,
     color: colors.textSecondary,
   },
-  graphCard: {
-    alignItems: 'center',
+  list: {
+    gap: 16,
   },
-  section: {
-    marginTop: spacing.xxl,
+  entry: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
   },
-  sectionHeader: {
+  entryHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginBottom: spacing.sm,
-  },
-  sectionEmoji: {
-    fontSize: 16,
-  },
-  sectionTitle: {
-    ...type.subtitle,
-    color: colors.textPrimary,
-  },
-  sectionCard: {
     gap: 10,
+    padding: 16,
   },
-  listRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingVertical: 6,
+  entryText: {
+    flex: 1,
   },
-  listRowText: {
-    flexShrink: 1,
-  },
-  listRowTitle: {
+  entryTitle: {
     ...type.bodyMedium,
     color: colors.textPrimary,
   },
-  listRowSubtitle: {
+  entryDetail: {
     marginTop: 2,
     ...type.caption,
     color: colors.textSecondary,
   },
-  emptyRow: {
-    ...type.body,
-    color: colors.textMuted,
-  },
-  connectCard: {
-    gap: 8,
-    alignItems: 'flex-start',
-  },
-  connectTitle: {
-    ...type.bodyMedium,
-    color: colors.textPrimary,
-  },
-  connectBody: {
-    ...type.caption,
-    color: colors.textSecondary,
-    lineHeight: 18,
-  },
-  insightCard: {
+  entryBody: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
     gap: 10,
-    backgroundColor: colors.assistantSoft,
-    alignItems: 'flex-start',
   },
-  insightBody: {
-    ...type.body,
-    color: colors.textPrimary,
-    lineHeight: 20,
-  },
-  timelineRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  timelineRail: {
-    alignItems: 'center',
-    width: 12,
-  },
-  timelineDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: colors.primary,
-    marginTop: 4,
-  },
-  timelineLine: {
-    flex: 1,
-    width: 2,
-    backgroundColor: colors.border,
-    marginVertical: 2,
-  },
-  timelineContent: {
-    flex: 1,
-    paddingBottom: 16,
-  },
-  timelineTime: {
-    fontSize: 12,
-    fontFamily: fonts.bold,
-    color: colors.textMuted,
-  },
-  timelineTitle: {
-    marginTop: 2,
-    ...type.bodyMedium,
-    color: colors.textPrimary,
-  },
-  footerSpace: {
-    height: 20,
+  entryActions: {
+    alignItems: 'flex-end',
   },
 });

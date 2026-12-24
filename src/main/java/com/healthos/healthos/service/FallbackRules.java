@@ -1,6 +1,7 @@
 package com.healthos.healthos.service;
 
 import com.healthos.healthos.dto.FlaggedValue;
+import com.healthos.healthos.dto.LabValue;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -22,10 +23,16 @@ public class FallbackRules {
     ) {
     }
 
-    public record WaterFallback(String verdict, String triggeredBy, String explanation) {
+    public record WaterFallback(String verdict, String triggeredBy, String explanation, String limits) {
     }
 
     public record BloodFallback(String summary, List<FlaggedValue> flaggedValues, List<String> recommendations) {
+    }
+
+    private final LabRanges labRanges;
+
+    public FallbackRules(LabRanges labRanges) {
+        this.labRanges = labRanges;
     }
 
     private static final Map<String, MedicineFallback> KNOWN_MEDICINES = new LinkedHashMap<>();
@@ -70,7 +77,7 @@ public class FallbackRules {
                 dose,
                 frequency,
                 water,
-                "AI unavailable, showing basic analysis from a small known-medicine table. This is not a prescription check."
+                "From a small built-in medicine table. This is not a prescription check."
         ));
     }
 
@@ -92,129 +99,101 @@ public class FallbackRules {
         String display = name == null || name.isBlank() ? "Unknown medicine" : name.trim();
         return new MedicineFallback(
                 display,
-                "Not in the local table. Ask a pharmacist what this medicine is for.",
+                "Not in the built-in table. Ask a pharmacist what this medicine is for.",
                 "Do not guess a dose — use the pack or a clinician",
                 "Unknown",
                 "If you take it, use water as the pack describes. This app cannot confirm it is right for you.",
-                "AI unavailable, showing basic analysis. The name was not in the local lookup table."
+                "This name is not in the built-in medicine table. Check the spelling, or read the leaflet in the pack."
         );
     }
 
-    public BloodFallback blood(Map<String, Double> values) {
-        List<FlaggedValue> flagged = new ArrayList<>();
+    public BloodFallback blood(List<LabValue> values) {
+        return describe(values.stream().map(labRanges::judge).toList());
+    }
+
+    /** Summary and recommendations for values that have already been judged, by these rules or by the AI. */
+    public BloodFallback describe(List<FlaggedValue> judged) {
+        List<String> outside = judged.stream().filter(FlaggedValue::outsideRange).map(value -> Wording.markerInSentence(value.name())).toList();
+        boolean anyUnknown = judged.stream().anyMatch(value -> "unknown".equals(value.status()));
+
         List<String> recommendations = new ArrayList<>();
-        if (values == null || values.isEmpty()) {
-            return new BloodFallback(
-                    "AI unavailable, showing basic analysis. No numeric values were provided.",
-                    List.of(),
-                    List.of("Retake a photo of a clear report, or enter values such as glucose, hemoglobin, or cholesterol.")
-            );
+        List<String> urgent = judged.stream().filter(FlaggedValue::needsAdviceToday)
+                .map(value -> Wording.markerInSentence(value.name())).toList();
+        if (!urgent.isEmpty()) {
+            recommendations.add("Check the number first. If it is right, contact a doctor or urgent care today about "
+                    + String.join(", ", urgent) + ".");
         }
-        values.forEach((rawName, value) -> {
-            if (value == null) {
-                return;
-            }
-            String name = rawName.toLowerCase(Locale.ROOT).replace('_', ' ');
-            Range range = rangeFor(name, value);
-            if (range == null) {
-                flagged.add(new FlaggedValue(rawName, String.valueOf(value), "unknown",
-                        "No local reference range for this marker."));
-                return;
-            }
-            String status = "normal";
-            if (value < range.low()) {
-                status = "low";
-            } else if (value > range.high()) {
-                status = "high";
-            }
-            if (!"normal".equals(status)) {
-                flagged.add(new FlaggedValue(rawName, String.valueOf(value), status,
-                        "Outside a general adult reference window (" + range.low() + "–" + range.high() + " "
-                                + range.unit() + "). This is not a diagnosis."));
-                recommendations.add("Ask a clinician to interpret " + rawName + " in context of the full report.");
-            }
-        });
-        boolean anyOutside = !recommendations.isEmpty();
-        if (flagged.stream().anyMatch(value -> "unknown".equals(value.status()))) {
-            recommendations.add("Some markers have no local reference range. Ask a clinician about them.");
+        if (!outside.isEmpty()) {
+            recommendations.add("Ask a clinician to interpret " + String.join(", ", outside)
+                    + " in the context of the full report.");
+        }
+        if (anyUnknown) {
+            recommendations.add("Some values could not be compared with a range. See the note next to each one.");
         }
         if (recommendations.isEmpty()) {
-            recommendations.add("Entered values sit in a general reference window. A clinician should still review the full report.");
+            recommendations.add("A clinician should still review the full report.");
         }
-        String summary = anyOutside
-                ? "AI unavailable, showing basic analysis. Some values were outside a general reference window."
-                : "AI unavailable, showing basic analysis. No values were outside the local reference table.";
-        return new BloodFallback(summary, flagged, recommendations);
+
+        String summary;
+        if (!outside.isEmpty()) {
+            summary = "Outside a general reference range: " + String.join(", ", outside) + ".";
+        } else if (!urgent.isEmpty()) {
+            summary = "Far outside the reference range, whichever unit it has: " + String.join(", ", urgent) + ".";
+        } else if (anyUnknown) {
+            summary = "No value was found outside a general reference range, but not every value could be checked.";
+        } else {
+            summary = "Every value is within a general reference range.";
+        }
+        return new BloodFallback(summary, judged, recommendations);
     }
 
-    public WaterFallback waterFromPhoto() {
-        return new WaterFallback(
-                "caution",
-                "strip photo",
-                "AI could not review this photo. This is not a lab result and does not mean the water is safe or unsafe."
-        );
+    record Usual(double low, double high) {
+        boolean outside(Double value) {
+            return value != null && (value < low || value > high);
+        }
     }
 
-    public WaterFallback water(double ph, double tds, double chlorine) {
+    static final Usual PH = new Usual(6.5, 8.5);
+    static final Usual TDS = new Usual(0, 500);
+    static final Usual CHLORINE = new Usual(0, 4);
+
+    /**
+     * Judges only the readings that were given; any of them may be null. pH and TDS are the EPA secondary standards,
+     * chlorine the EPA maximum residual. TDS and chlorine have no lower limit: none is set for health, and
+     * bottled or filtered water is naturally low in both.
+     */
+    public WaterFallback water(Double ph, Double tds, Double chlorine) {
         List<String> issues = new ArrayList<>();
-        if (ph < 6.5 || ph > 8.5) {
-            issues.add("pH (" + ph + ")");
-        }
-        if (tds < 50 || tds > 500) {
-            issues.add("TDS (" + tds + ")");
-        }
-        if (chlorine < 0.2 || chlorine > 4.0) {
-            issues.add("chlorine (" + chlorine + ")");
-        }
+        List<String> checked = new ArrayList<>();
+        List<String> missing = new ArrayList<>();
+        check("pH", ph, PH, "", checked, missing, issues);
+        check("TDS", tds, TDS, " ppm", checked, missing, issues);
+        check("chlorine", chlorine, CHLORINE, " mg/L", checked, missing, issues);
+
+        String notChecked = missing.isEmpty() ? "" : " Not measured: " + String.join(", ", missing) + ".";
+        String limits = (notChecked + " These readings cannot detect bacteria, lead or other contaminants.").trim();
         if (issues.isEmpty()) {
-            return new WaterFallback(
-                    "safe",
-                    null,
-                    "AI unavailable, showing basic analysis. pH, TDS, and chlorine sit in a general drinking-water window. This does not prove the water is safe for you."
-            );
+            return new WaterFallback("safe", null,
+                    "Within the usual drinking-water range: " + String.join(", ", checked) + "."
+                            + " " + limits, limits);
         }
-        return new WaterFallback(
-                "caution",
-                String.join(", ", issues),
-                "AI unavailable, showing basic analysis. One or more readings sat outside a general window (pH 6.5–8.5, TDS 50–500, chlorine 0.2–4.0). This is not a lab certification."
-        );
+        return new WaterFallback("caution", String.join(", ", issues),
+                "Outside the usual drinking-water range (pH 6.5–8.5, TDS up to 500 ppm, chlorine up to 4 mg/L): "
+                        + String.join(", ", issues) + "." + notChecked
+                        + " Test again with a fresh strip. If it repeats, ask your water supplier.", limits);
     }
 
-    private record Range(double low, double high, String unit) {
-    }
-
-    private Range rangeFor(String name, double value) {
-        if (name.contains("glucose") || name.contains("sugar")) {
-            if (value > 20) {
-                return new Range(70, 100, "mg/dL fasting (general)");
-            }
-            return new Range(3.9, 5.6, "mmol/L fasting (general)");
+    private static void check(String label, Double value, Usual usual, String unit,
+                              List<String> checked, List<String> missing, List<String> issues) {
+        if (value == null) {
+            missing.add(label);
+            return;
         }
-        if (name.contains("a1c")) {
-            return new Range(4.0, 5.6, "% (general)");
+        String reading = label + " " + LabRanges.format(value) + unit;
+        checked.add(reading);
+        if (usual.outside(value)) {
+            issues.add(reading);
         }
-        if (name.contains("hemoglobin") || name.equals("hb") || name.contains("hgb")) {
-            return new Range(12, 17, "g/dL (general adult)");
-        }
-        if (name.contains("cholesterol")) {
-            if (value > 20) {
-                return new Range(0, 200, "mg/dL (general)");
-            }
-            return new Range(0, 5.2, "mmol/L (general)");
-        }
-        if (name.contains("creatinine")) {
-            if (value < 2) {
-                return new Range(0.6, 1.3, "mg/dL (general)");
-            }
-            return new Range(60, 110, "µmol/L (general)");
-        }
-        if (name.contains("tsh")) {
-            return new Range(0.4, 4.0, "mIU/L (general)");
-        }
-        if (name.contains("vitamin d") || name.contains("25-oh") || name.contains("25oh")) {
-            return new Range(50, 125, "nmol/L (general)");
-        }
-        return null;
     }
 
     private static String normalize(String name) {

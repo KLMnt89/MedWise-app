@@ -4,6 +4,10 @@ import com.healthos.healthos.dto.WaterCheckRequest;
 import com.healthos.healthos.dto.WaterCheckResponse;
 import com.healthos.healthos.service.WaterService;
 import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -39,6 +43,12 @@ public class WaterController {
             @RequestPart(value = "image", required = false) MultipartFile image
     ) {
         return waterService.check(ph, tds, chlorine, image);
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable Long id) {
+        waterService.delete(id);
     }
 
     @GetMapping

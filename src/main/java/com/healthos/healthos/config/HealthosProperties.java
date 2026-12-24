@@ -6,6 +6,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record HealthosProperties(
         String disclaimer,
         Long defaultUserId,
-        String corsAllowedOriginPatterns
+        String corsAllowedOriginPatterns,
+        /* on a shared server nobody may use, read or delete the default user's records */
+        boolean requireDeviceKey
 ) {
 }

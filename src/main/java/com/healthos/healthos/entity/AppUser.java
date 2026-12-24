@@ -26,6 +26,10 @@ public class AppUser {
     @Column(name = "display_name", nullable = false)
     private String displayName;
 
+    /** SHA-256 of the device key; null for the default user. */
+    @Column(name = "device_key_hash")
+    private String deviceKeyHash;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 }

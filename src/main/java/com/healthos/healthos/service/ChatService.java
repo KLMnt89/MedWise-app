@@ -2,76 +2,102 @@ package com.healthos.healthos.service;
 
 import com.healthos.healthos.config.HealthosProperties;
 import com.healthos.healthos.dto.ChatMessageResponse;
-import com.healthos.healthos.entity.BloodReport;
+import com.healthos.healthos.dto.MedicineResponse;
 import com.healthos.healthos.entity.ChatMessage;
-import com.healthos.healthos.entity.Medicine;
-import com.healthos.healthos.entity.WaterCheck;
-import com.healthos.healthos.repository.BloodReportRepository;
 import com.healthos.healthos.repository.ChatMessageRepository;
-import com.healthos.healthos.repository.MedicineRepository;
-import com.healthos.healthos.repository.WaterCheckRepository;
+import com.healthos.healthos.service.HealthSnapshot.Snapshot;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.stream.Collectors;
+import java.util.Optional;
 
 @Service
 public class ChatService {
 
     private final ChatMessageRepository chatMessageRepository;
-    private final MedicineRepository medicineRepository;
-    private final BloodReportRepository bloodReportRepository;
-    private final WaterCheckRepository waterCheckRepository;
+    private final HealthSnapshot healthSnapshot;
+    private final LocalAssistant localAssistant;
     private final ExaService exaService;
+    private final GeminiService geminiService;
     private final CurrentUserService currentUserService;
     private final HealthosProperties properties;
 
     public ChatService(
             ChatMessageRepository chatMessageRepository,
-            MedicineRepository medicineRepository,
-            BloodReportRepository bloodReportRepository,
-            WaterCheckRepository waterCheckRepository,
+            HealthSnapshot healthSnapshot,
+            LocalAssistant localAssistant,
             ExaService exaService,
+            GeminiService geminiService,
             CurrentUserService currentUserService,
             HealthosProperties properties
     ) {
         this.chatMessageRepository = chatMessageRepository;
-        this.medicineRepository = medicineRepository;
-        this.bloodReportRepository = bloodReportRepository;
-        this.waterCheckRepository = waterCheckRepository;
+        this.healthSnapshot = healthSnapshot;
+        this.localAssistant = localAssistant;
         this.exaService = exaService;
+        this.geminiService = geminiService;
         this.currentUserService = currentUserService;
         this.properties = properties;
     }
 
-    @Transactional
+    /** Not transactional: the AI calls can take seconds and must not hold a database connection. */
     public ChatMessageResponse chat(String message) {
         Long userId = currentUserService.id();
+        String conversation = recentConversation(userId);
         save(userId, "USER", message, "USER");
 
-        String context = buildHistoryContext(userId);
+        // Emergencies never wait for, or depend on, an AI provider.
+        Optional<String> urgent = localAssistant.urgent(message);
+        if (urgent.isPresent()) {
+            return toResponse(save(userId, "ASSISTANT", urgent.get(), "SAFETY"));
+        }
+
+        Snapshot snapshot = healthSnapshot.take();
+        urgent = localAssistant.urgent(message, snapshot.medicines().stream().map(MedicineResponse::name).toList());
+        if (urgent.isPresent()) {
+            return toResponse(save(userId, "ASSISTANT", urgent.get(), "SAFETY"));
+        }
         String prompt = """
                 The user asked: %s
-                Use this history context (last 6 months; recent entries in full, older ones summarized):
+                Earlier in this conversation:
+                %s
+                What the user has logged in the app:
                 %s
                 Search and answer from public sources if useful. Treat the web as unverified background, not clinical evidence.
                 Return JSON: {"reply": string}
-                Give one clear next step in everyday language. Do not diagnose or change prescribed treatment.
-                """.formatted(message, context);
+                If the message describes an emergency, an overdose or thoughts of suicide, in any language, the reply is only: call the local
+                emergency number now, in the language of the message.
+                Answer the question, then give one clear next step in everyday language. Do not diagnose or change prescribed treatment.
+                """.formatted(message, conversation.isBlank() ? "(nothing)" : conversation, localAssistant.describe(snapshot));
 
         String reply = exaService.chatReply(prompt);
-        String source;
+        String source = "EXA";
         if (reply == null || reply.isBlank()) {
-            reply = fallbackReply();
-            source = "LOCAL_FALLBACK";
-        } else {
-            source = "EXA";
+            reply = geminiService.generateJson(prompt, null, null)
+                    .map((JsonNode node) -> node.path("reply").asText("")).orElse("");
+            source = "GEMINI";
         }
-        ChatMessage assistant = save(userId, "ASSISTANT", reply, source);
-        return toResponse(assistant);
+        if (reply.isBlank()) {
+            reply = localAssistant.answer(message, snapshot);
+            source = "LOCAL_FALLBACK";
+        }
+        return toResponse(save(userId, "ASSISTANT", reply, source));
+    }
+
+    @Transactional
+    public void clear() {
+        chatMessageRepository.deleteByUserId(currentUserService.id());
+    }
+
+    private String recentConversation(Long userId) {
+        StringBuilder text = new StringBuilder();
+        for (ChatMessage item : chatMessageRepository.findTop8ByUserIdOrderByCreatedAtDesc(userId).reversed()) {
+            text.append(item.getRole()).append(": ").append(item.getContent()).append('\n');
+        }
+        return text.toString();
     }
 
     @Transactional(readOnly = true)
@@ -102,48 +128,5 @@ public class ChatService {
         message.setSource(source);
         message.setCreatedAt(Instant.now());
         return chatMessageRepository.save(message);
-    }
-
-    private String buildHistoryContext(Long userId) {
-        Instant sixMonths = Instant.now().minus(180, ChronoUnit.DAYS);
-        Instant recent = Instant.now().minus(14, ChronoUnit.DAYS);
-
-        List<Medicine> medicines = medicineRepository.findByUserIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(userId, sixMonths);
-        List<BloodReport> blood = bloodReportRepository.findByUserIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(userId, sixMonths);
-        List<WaterCheck> water = waterCheckRepository.findByUserIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(userId, sixMonths);
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("Recent medicines (14 days):\n");
-        medicines.stream().filter(item -> !item.getCreatedAt().isBefore(recent))
-                .forEach(item -> sb.append("- ").append(item.getName()).append(" | ").append(item.getPurpose())
-                        .append(" | last taken ").append(item.getLastTakenAt()).append('\n'));
-        sb.append("Older medicines summary: ")
-                .append(medicines.stream().filter(item -> item.getCreatedAt().isBefore(recent))
-                        .map(Medicine::getName).distinct().collect(Collectors.joining(", ")))
-                .append('\n');
-
-        sb.append("Recent blood reports (14 days):\n");
-        blood.stream().filter(item -> !item.getCreatedAt().isBefore(recent))
-                .forEach(item -> sb.append("- ").append(item.getSummary()).append('\n'));
-        long olderBlood = blood.stream().filter(item -> item.getCreatedAt().isBefore(recent)).count();
-        sb.append("Older blood reports in window: ").append(olderBlood).append('\n');
-
-        sb.append("Recent water checks (14 days):\n");
-        water.stream().filter(item -> !item.getCreatedAt().isBefore(recent))
-                .forEach(item -> sb.append("- verdict ").append(item.getVerdict())
-                        .append(" pH=").append(item.getPh())
-                        .append(" TDS=").append(item.getTds())
-                        .append(" chlorine=").append(item.getChlorine()).append('\n'));
-        long cautionOlder = water.stream()
-                .filter(item -> item.getCreatedAt().isBefore(recent))
-                .filter(item -> "caution".equalsIgnoreCase(item.getVerdict()))
-                .count();
-        sb.append("Older water cautions in window: ").append(cautionOlder).append('\n');
-        return sb.toString();
-    }
-
-    private String fallbackReply() {
-        return "AI unavailable, showing basic analysis. Review today's medicines, the latest blood flags, and the latest water check on your dashboard, then ask a clinician about anything that looks off. "
-                + properties.disclaimer();
     }
 }

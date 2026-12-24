@@ -1,4 +1,4 @@
-import { colors, gradients } from './colors';
+import { buttonGradients, colors, gradients, tones } from './colors';
 
 export const spacing = {
   xs: 4,
@@ -19,21 +19,12 @@ export const radii = {
 };
 
 export const shadow = {
-  card: {
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.35,
-    shadowRadius: 20,
-    elevation: 6,
-  },
-  soft: {
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.28,
-    shadowRadius: 12,
-    elevation: 4,
-  },
+  card: { boxShadow: '0 10px 20px rgba(0,0,0,0.35)' },
+  soft: { boxShadow: '0 6px 12px rgba(0,0,0,0.28)' },
 };
+
+/** Content column on tablets and desktop browsers. */
+export const MAX_WIDTH = 640;
 
 export const fonts = {
   extraBold: 'PlusJakartaSans_800ExtraBold',
@@ -53,4 +44,4 @@ export const type = {
   label: { fontSize: 12, fontFamily: fonts.bold, letterSpacing: 0.6, textTransform: 'uppercase' },
 };
 
-export { colors, gradients };
+export { buttonGradients, colors, gradients, tones };

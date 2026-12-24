@@ -1,246 +1,158 @@
-import { useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import ScreenHeader from '../components/ScreenHeader';
-import PhotoCapture from '../components/PhotoCapture';
-import Card from '../components/Card';
+import { useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import Badge from '../components/Badge';
+import { PrimaryButton, SecondaryButton } from '../components/Buttons';
+import Card from '../components/Card';
+import Notice from '../components/Notice';
+import PhotoCapture from '../components/PhotoCapture';
+import { Disclaimer, Input, sourceLabel } from '../components/ScanForm';
 import ScanningOverlay from '../components/ScanningOverlay';
-import { PrimaryButton } from '../components/Buttons';
-import { useAsync, withMinDuration } from '../hooks/useAsync';
+import Screen from '../components/Screen';
+import ScreenHeader from '../components/ScreenHeader';
 import { checkWater } from '../api/client';
-import { colors, spacing, type } from '../theme';
+import { useAsync } from '../hooks/useAsync';
+import { usePhotoReading } from '../hooks/usePhotoReading';
+import { readingsLabel, toReading, verdictBadge } from '../utils/water';
+import { colors, type } from '../theme';
 
-function isSafe(verdict) {
-  return (verdict || '').toLowerCase().includes('safe');
-}
+const FIELDS = [
+  { key: 'ph', label: 'pH', placeholder: '7.2', usual: 'Usually 6.5–8.5', max: 14 },
+  { key: 'tds', label: 'TDS (ppm)', placeholder: '120', usual: 'Usually up to 500', max: 10000 },
+  { key: 'chlorine', label: 'Chlorine (mg/L)', placeholder: '0.5', usual: 'Usually up to 4', max: 20 },
+];
+const EMPTY = { ph: '', tds: '', chlorine: '' };
 
 export default function CheckWaterScreen({ onBack }) {
   const [image, setImage] = useState(null);
-  const [ph, setPh] = useState('');
-  const [tds, setTds] = useState('');
-  const [chlorine, setChlorine] = useState('');
+  const [form, setForm] = useState(EMPTY);
   const [result, setResult] = useState(null);
   const { loading, error, run } = useAsync();
+  const photoReading = usePhotoReading();
 
-  const hasReadings = useMemo(
-    () => ph.trim() !== '' && tds.trim() !== '' && chlorine.trim() !== '',
-    [ph, tds, chlorine]
-  );
-  const canCheck = Boolean(image || hasReadings);
+  const readings = Object.fromEntries(FIELDS.map(({ key, max }) => [key, toReading(form[key], max)]));
+  const given = Object.values(readings).filter((value) => value !== undefined);
+  const valid = given.every((value) => !Number.isNaN(value));
+  const ready = valid && Boolean(image || given.length);
 
-  const submit = () =>
-    run(async () => {
-      const response = await withMinDuration(
-        checkWater({
-          ph: hasReadings ? Number(ph) : undefined,
-          tds: hasReadings ? Number(tds) : undefined,
-          chlorine: hasReadings ? Number(chlorine) : undefined,
-          image,
-        }),
-        2200
-      );
-      setResult(response);
-      return response;
-    });
+  const submit = async () => {
+    const response = await run(() => checkWater({ ...readings, image: given.length ? null : image }));
+    if (response) setResult(response);
+  };
+
+  const reset = () => {
+    setResult(null);
+    setImage(null);
+    setForm(EMPTY);
+  };
+
+  if (result) {
+    const badge = verdictBadge(result.verdict);
+    return (
+      <Screen>
+        <ScreenHeader title="Water check" subtitle="Saved to your history" tone="water" onBack={onBack} />
+        <Card style={styles.card}>
+          <View style={styles.badges}>
+            <Badge label={badge.label} tone={badge.tone} />
+            <Badge label={sourceLabel(result)} />
+          </View>
+          <Text style={styles.readings}>{readingsLabel(result)}</Text>
+          <Text style={styles.explanation}>{result.explanation}</Text>
+        </Card>
+        <PrimaryButton label="Done" tone="water" onPress={onBack} />
+        <SecondaryButton label="Check again" onPress={reset} />
+        <Disclaimer>{result.disclaimer}</Disclaimer>
+      </Screen>
+    );
+  }
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <Screen>
       <ScanningOverlay
         visible={loading}
-        imageUri={image?.uri}
+        imageUri={given.length ? undefined : image?.uri}
         tone="water"
-        steps={['Reading your values…', 'Comparing to safe ranges…', 'Connecting health context…', 'Generating insights…']}
+        steps={[given.length ? 'Comparing with usual ranges…' : 'Looking at the photo…', 'Still working, this can take a moment…']}
       />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <ScreenHeader
-          title="Check Water"
-          subtitle="Photo of the water, or enter strip readings"
-          tone="water"
-          onBack={onBack}
-        />
-
+      <ScreenHeader title="Check water" subtitle="Enter what your strip or meter shows" tone="water" onBack={onBack} />
+      <Card style={styles.card}>
+        {FIELDS.map((field) => {
+          const invalid = Number.isNaN(readings[field.key]);
+          return (
+            <View key={field.key} style={styles.field}>
+              <View style={styles.fieldText}>
+                <Text style={styles.fieldLabel}>{field.label}</Text>
+                <Text style={[styles.fieldHint, invalid && styles.fieldError]}>
+                  {invalid ? `Enter a number from 0 to ${field.max}${/[.,]\d{3}$/.test(form[field.key].trim()) ? ', without a comma or dot for thousands' : ''}` : field.usual}
+                </Text>
+              </View>
+              <Input
+                accessibilityLabel={field.label}
+                value={form[field.key]}
+                onChangeText={(text) => setForm((current) => ({ ...current, [field.key]: text }))}
+                placeholder={field.placeholder}
+                keyboardType="decimal-pad"
+                style={styles.fieldInput}
+              />
+            </View>
+          );
+        })}
+        <Text style={styles.fieldHint}>Leave out anything you did not measure.</Text>
+      </Card>
+      {given.length ? null : (
         <PhotoCapture
           image={image}
           onChange={setImage}
           tone="water"
-          hint="Take a photo of the glass, tap, or test strip. AI will say what it thinks."
+          available={photoReading}
+          hint="No strip? A photo can show visible problems, but it cannot show that water is safe."
         />
-
-        <Text style={styles.orText}>or enter readings manually</Text>
-
-        <Card style={styles.formCard}>
-          <Field label="pH" value={ph} onChangeText={setPh} placeholder="7.2" suffix="" />
-          <Field label="TDS" value={tds} onChangeText={setTds} placeholder="120" suffix="ppm" />
-          <Field label="Chlorine" value={chlorine} onChangeText={setChlorine} placeholder="0.5" suffix="mg/L" />
-        </Card>
-
-        {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
-        <PrimaryButton
-          label={loading ? 'Checking…' : 'Check Water'}
-          onPress={submit}
-          disabled={!canCheck}
-          loading={loading}
-          tone="water"
-        />
-
-        {result ? (
-          <Card style={styles.resultCard}>
-            <View style={styles.resultHeader}>
-              <Text style={styles.resultTitle}>AI Analysis</Text>
-              {result.fallback ? (
-                <Badge label="Basic analysis" tone="warning" />
-              ) : (
-                <Badge label={result.source === 'GEMINI' ? 'AI' : 'Exa'} tone="info" />
-              )}
-            </View>
-
-            <Badge
-              label={result.verdict || 'Checked'}
-              tone={isSafe(result.verdict) ? 'success' : 'danger'}
-            />
-
-            <View style={styles.readingsRow}>
-              <Reading label="pH" value={result.ph} />
-              <Reading label="TDS" value={result.tds} />
-              <Reading label="Chlorine" value={result.chlorine} />
-            </View>
-
-            {result.explanation ? <Text style={styles.explanation}>{result.explanation}</Text> : null}
-
-            <Text style={styles.disclaimer}>{result.disclaimer}</Text>
-          </Card>
-        ) : null}
-
-        <View style={styles.footerSpace} />
-      </ScrollView>
-    </KeyboardAvoidingView>
-  );
-}
-
-function Field({ label, value, onChangeText, placeholder, suffix }) {
-  return (
-    <View style={styles.fieldRow}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <View style={styles.fieldInputWrap}>
-        <TextInput
-          value={value}
-          onChangeText={onChangeText}
-          placeholder={placeholder}
-          placeholderTextColor={colors.textMuted}
-          keyboardType="decimal-pad"
-          style={styles.fieldInput}
-        />
-        {suffix ? <Text style={styles.fieldSuffix}>{suffix}</Text> : null}
-      </View>
-    </View>
-  );
-}
-
-function Reading({ label, value }) {
-  return (
-    <View style={styles.reading}>
-      <Text style={styles.readingValue}>{value ?? '–'}</Text>
-      <Text style={styles.readingLabel}>{label}</Text>
-    </View>
+      )}
+      {error ? <Notice tone="error" body={error} /> : null}
+      <PrimaryButton label="Check water" onPress={submit} disabled={!ready} loading={loading} tone="water" />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  content: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: 64,
-    paddingBottom: 40,
-    gap: spacing.lg,
-  },
-  orText: {
-    textAlign: 'center',
-    ...type.caption,
-    color: colors.textMuted,
-  },
-  formCard: {
+  card: {
     gap: 16,
   },
-  fieldRow: {
-    gap: 6,
+  field: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  fieldText: {
+    flex: 1,
   },
   fieldLabel: {
-    ...type.label,
-    color: colors.textSecondary,
-  },
-  fieldInputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-  },
-  fieldInput: {
-    flex: 1,
-    paddingVertical: 12,
-    ...type.subtitle,
+    ...type.bodyMedium,
     color: colors.textPrimary,
   },
-  fieldSuffix: {
-    ...type.caption,
-    color: colors.textMuted,
-  },
-  errorText: {
-    color: colors.bloodDark,
-    ...type.caption,
-  },
-  resultCard: {
-    backgroundColor: colors.waterSoft,
-    gap: 14,
-    alignItems: 'flex-start',
-  },
-  resultHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    width: '100%',
-  },
-  resultTitle: {
-    ...type.subtitle,
-    color: colors.waterDark,
-  },
-  readingsRow: {
-    flexDirection: 'row',
-    gap: 10,
-    width: '100%',
-  },
-  reading: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  readingValue: {
-    ...type.subtitle,
-    color: colors.textPrimary,
-  },
-  readingLabel: {
+  fieldHint: {
     marginTop: 2,
     ...type.caption,
     color: colors.textSecondary,
   },
+  fieldError: {
+    color: colors.bloodDark,
+  },
+  fieldInput: {
+    width: 120,
+    textAlign: 'right',
+  },
+  badges: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  readings: {
+    ...type.subtitle,
+    color: colors.textPrimary,
+  },
   explanation: {
     ...type.body,
-    color: colors.textPrimary,
-    lineHeight: 21,
-  },
-  disclaimer: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.textMuted,
-  },
-  footerSpace: {
-    height: 40,
+    lineHeight: 22,
+    color: colors.textSecondary,
   },
 });

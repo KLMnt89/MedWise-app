@@ -1,74 +1,57 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, radii, type } from '../theme';
+import Icon from './Icon';
+import { colors, radii, tones, type } from '../theme';
 
-export default function ScreenHeader({ title, subtitle, onBack, tone = 'primary', right }) {
-  const soft = SOFT[tone] || colors.primarySoft;
-  const dark = DARK[tone] || colors.primaryDark;
+export default function ScreenHeader({ title, subtitle, onBack, tone = 'primary' }) {
   return (
     <View style={styles.row}>
-      <View style={styles.left}>
-        {onBack ? (
-          <Pressable onPress={onBack} style={[styles.backBtn, { backgroundColor: soft }]} hitSlop={8}>
-            <Text style={[styles.backArrow, { color: dark }]}>‹</Text>
-          </Pressable>
-        ) : null}
-        <View>
-          <Text style={styles.title}>{title}</Text>
-          {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
-        </View>
+      {onBack ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          onPress={onBack}
+          style={({ pressed }) => [styles.back, { backgroundColor: tones[tone].soft, opacity: pressed ? 0.7 : 1 }]}
+        >
+          <Icon name="chevron-left" size={22} color={tones[tone].text} />
+        </Pressable>
+      ) : null}
+      <View style={styles.text}>
+        <Text accessibilityRole="header" aria-level={1} style={onBack ? styles.title : styles.display}>
+          {title}
+        </Text>
+        {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
       </View>
-      {right}
     </View>
   );
 }
-
-const SOFT = {
-  primary: colors.primarySoft,
-  medicine: colors.medicineSoft,
-  blood: colors.bloodSoft,
-  water: colors.waterSoft,
-  assistant: colors.assistantSoft,
-};
-const DARK = {
-  primary: colors.primaryDark,
-  medicine: colors.medicineDark,
-  blood: colors.bloodDark,
-  water: colors.waterDark,
-  assistant: colors.assistantDark,
-};
 
 const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 18,
-  },
-  left: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 12,
-    flexShrink: 1,
   },
-  backBtn: {
-    width: 38,
-    height: 38,
+  back: {
+    width: 44,
+    height: 44,
     borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backArrow: {
-    fontSize: 24,
-    fontWeight: '700',
-    marginTop: -2,
+  text: {
+    flex: 1,
   },
   title: {
     ...type.title,
     color: colors.textPrimary,
   },
+  display: {
+    ...type.display,
+    color: colors.textPrimary,
+  },
   subtitle: {
     marginTop: 2,
-    ...type.caption,
+    ...type.body,
     color: colors.textSecondary,
   },
 });

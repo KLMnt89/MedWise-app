@@ -1,20 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Image, Modal, StyleSheet, Text, View } from 'react-native';
-import { colors, fonts } from '../theme';
-
-const DEFAULT_STEPS = [
-  'Analyzing…',
-  'Extracting information…',
-  'Connecting health context…',
-  'Generating insights…',
-];
+import { Animated, Image, Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import { useReducedMotion } from '../hooks/useAnimatedValue';
+import Icon from './Icon';
+import { colors, fonts, tones } from '../theme';
 
 const FRAME = 220;
 
-export default function ScanningOverlay({ visible, imageUri, tone = 'primary', steps = DEFAULT_STEPS }) {
+export default function ScanningOverlay({ visible, imageUri, tone, steps }) {
   const [stepIndex, setStepIndex] = useState(0);
   const sweep = useRef(new Animated.Value(0)).current;
-  const accent = ACCENT[tone] || colors.primary;
+  const reduced = useReducedMotion();
+  const accent = tones[tone].solid;
 
   useEffect(() => {
     if (!visible) {
@@ -23,22 +19,22 @@ export default function ScanningOverlay({ visible, imageUri, tone = 'primary', s
     }
     const interval = setInterval(() => {
       setStepIndex((i) => (i + 1 < steps.length ? i + 1 : i));
-    }, 900);
+    }, 2500);
     return () => clearInterval(interval);
   }, [visible, steps.length]);
 
   useEffect(() => {
-    if (!visible) return undefined;
+    if (!visible || reduced) return undefined;
     sweep.setValue(0);
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(sweep, { toValue: 1, duration: 1400, useNativeDriver: true }),
-        Animated.timing(sweep, { toValue: 0, duration: 0, useNativeDriver: true }),
+        Animated.timing(sweep, { toValue: 1, duration: 1400, useNativeDriver: Platform.OS !== 'web' }),
+        Animated.timing(sweep, { toValue: 0, duration: 0, useNativeDriver: Platform.OS !== 'web' }),
       ])
     );
     loop.start();
     return () => loop.stop();
-  }, [visible]);
+  }, [visible, reduced, sweep]);
 
   const translateY = sweep.interpolate({ inputRange: [0, 1], outputRange: [4, FRAME - 4] });
 
@@ -51,7 +47,7 @@ export default function ScanningOverlay({ visible, imageUri, tone = 'primary', s
               <Image source={{ uri: imageUri }} style={styles.image} />
             ) : (
               <View style={styles.placeholder}>
-                <Text style={styles.placeholderEmoji}>🔎</Text>
+                <Icon name="search" size={40} color={accent} />
               </View>
             )}
             <Animated.View style={[styles.scanLine, { backgroundColor: accent, transform: [{ translateY }] }]} />
@@ -62,7 +58,7 @@ export default function ScanningOverlay({ visible, imageUri, tone = 'primary', s
           </View>
           <View style={[styles.statusPill, { borderColor: accent }]}>
             <View style={[styles.statusDot, { backgroundColor: accent }]} />
-            <Text style={styles.statusText}>{steps[stepIndex]}</Text>
+            <Text style={styles.statusText} accessibilityLiveRegion="polite">{steps[stepIndex]}</Text>
           </View>
         </View>
       </View>
@@ -73,13 +69,6 @@ export default function ScanningOverlay({ visible, imageUri, tone = 'primary', s
 function Corner({ style }) {
   return <View style={[styles.corner, style]} />;
 }
-
-const ACCENT = {
-  primary: colors.primary,
-  medicine: colors.medicine,
-  blood: colors.blood,
-  water: colors.water,
-};
 
 const styles = StyleSheet.create({
   root: {
@@ -108,9 +97,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  placeholderEmoji: {
-    fontSize: 40,
   },
   scanLine: {
     position: 'absolute',
